@@ -89,11 +89,13 @@ export function createCorosClient({
         return tools;
       },
 
-      async callTool(name, args = {}) {
+      // `keep` marks a response that is kept for good (the one-off history load); routine
+      // hourly responses are tidied away after a couple of weeks.
+      async callTool(name, args = {}, { keep = false } = {}) {
         if (!allowed.has(name)) throw new ToolNotAllowedError(name);
         await pace();
         const result = await client.callTool({ name, arguments: args });
-        await db.saveRawResponse({ tool: name, args, isError: Boolean(result.isError), body: result });
+        await db.saveRawResponse({ tool: name, args, isError: Boolean(result.isError), body: result, keep });
         if (result.isError) throw new CorosToolError(name, textOf(result) || 'no details given');
         return result;
       },

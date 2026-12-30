@@ -13,7 +13,7 @@ export const LOCKOUT_MINUTES = 15;
 
 const DAY_MS = 86_400_000;
 
-export function createAuth({ password = '', sessionSecret = '', now = Date.now } = {}) {
+export function createAuth({ password = '', sessionSecret = '', cronSecret = '', now = Date.now } = {}) {
   const missing = [
     !password && 'DASHBOARD_PASSWORD',
     !sessionSecret && 'SESSION_SECRET',
@@ -105,5 +105,20 @@ export function createAuth({ password = '', sessionSecret = '', now = Date.now }
     res.status(401).json({ ok: false, code: 'signed_out', error: 'Sign in to continue.' });
   }
 
-  return { configured, login, logout, requireSession, hasSession, signSession };
+  // The hourly job has no session. It sends CRON_SECRET in a header instead, and that opens
+  // only the routes guarded with this function. With no CRON_SECRET set, nothing gets in.
+  const hasCronSecret = req => {
+    const sent = req.headers['x-cron-secret'];
+    return Boolean(cronSecret) && typeof sent === 'string' && safeEqual(sent, cronSecret);
+  };
+
+  function requireSessionOrCron(req, res, next) {
+    if (hasCronSecret(req)) {
+      req.viaCron = true;
+      return next();
+    }
+    requireSession(req, res, next);
+  }
+
+  return { configured, login, logout, requireSession, requireSessionOrCron, hasSession, signSession };
 }

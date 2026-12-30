@@ -1,0 +1,232 @@
+// A made-up Coros account that answers the sync's questions for any dates, in the real
+// response shapes. Every activity and number is generated from the date; none of it is real.
+//
+//   const account = createFakeAccount({ today: '2030-03-10' });
+//   account.answer('querySportRecords', { startDate: '20300301', endDate: '20300307' })
+//
+// Knobs, all changeable during a test:
+//   account.today       the account's current day
+//   account.extra       { 'YYYY-MM-DD': n } more activities on that day
+//   account.removed     Set of label ids the owner has deleted
+//   account.listCap     the most activities one answer holds, whatever limit is asked for
+//   account.override    (name, args) => text to send instead, or undefined
+
+import { CorosToolError, textOf } from '../../src/coros/client.js';
+import { asSent } from './responses.js';
+
+const DAY = 86_400_000;
+const utc = day => Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10)));
+const shift = (day, count) => new Date(utc(day) + count * DAY).toISOString().slice(0, 10);
+const dashed = compact => `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}`;
+const dayNumber = day => Math.round(utc(day) / DAY);
+
+const SPORTS = [
+  [100, 'Outdoor Run', 'Riverside Run'],
+  [200, 'Cycling', 'Lakeside Road Bike'],
+  [104, 'Hike', 'Ridge Trail Hike'],
+  [801, 'Bouldering', 'Indoor Wall'],
+  [402, 'Strength', 'Home Gym'],
+];
+
+const clock = seconds => {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = String(seconds % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+};
+
+export function createFakeAccount({ today = '2030-03-10', firstDay = '2028-01-01' } = {}) {
+  const account = {
+    today,
+    firstDay,
+    extra: {},
+    removed: new Set(),
+    listCap: Infinity,
+    override: null,
+
+    // The activities recorded on one day, newest first.
+    activitiesOn(day) {
+      if (day < account.firstDay || day > account.today) return [];
+      const n = dayNumber(day);
+      const usual = [0, 2, 4].includes(n % 7) ? 1 : (n % 7 === 5 ? 2 : 0);   // five a week
+      const count = usual + (account.extra[day] || 0);
+      const list = [];
+      for (let index = count; index >= 1; index -= 1) {
+        const [sportType, sportName, location] = SPORTS[(n + index) % SPORTS.length];
+        const startTs = utc(day) / 1000 + 6 * 3600 + index * 1200;
+        const durationS = 1800 + ((n * 37 + index * 11) % 60) * 60;
+        const hasDistance = sportType < 400;
+        list.push({
+          labelId: `9000${day.replace(/-/g, '')}${String(index).padStart(6, '0')}`,
+          sportType, sportName, location, day, startTs, durationS,
+          distanceKm: hasDistance ? (3 + ((n + index) % 20) + 0.25).toFixed(2) : null,
+          avgHr: 100 + ((n + index * 7) % 60),
+          calories: 200 + ((n * 13 + index) % 700),
+          trainingLoad: 40 + ((n * 5 + index) % 150),
+        });
+      }
+      return list.filter(activity => !account.removed.has(activity.labelId));
+    },
+
+    activitiesBetween(start, end) {
+      const list = [];
+      for (let day = end; day >= start; day = shift(day, -1)) list.push(...account.activitiesOn(day));
+      return list;
+    },
+
+    find(labelId) {
+      const day = dashed(String(labelId).slice(4, 12));
+      return account.activitiesOn(day).find(activity => activity.labelId === labelId) || null;
+    },
+
+    // The text Coros would send, before it is wrapped as a quoted string.
+    text(name, args = {}) {
+      const range = () => (args.startDate
+        ? [dashed(args.startDate), dashed(args.endDate || args.startDate)]
+        : [shift(account.today, -((args.days || 7) - 1)), account.today]);
+      const daysNewestFirst = () => {
+        const [start, end] = range();
+        const days = [];
+        for (let day = earliest(end, account.today); day >= start && day >= account.firstDay; day = shift(day, -1)) days.push(day);
+        return days;
+      };
+
+      switch (name) {
+        case 'querySportRecords': {
+          const [start, end] = range();
+          const shown = account.activitiesBetween(start, end).slice(0, Math.min(args.limit || 20, account.listCap));
+          const blocks = shown.map((a, index) => [
+            `${index + 1}. ${a.sportName} — ${a.day}`,
+            `   Location: ${a.location}`,
+            '   Start Coordinates: 10.000000, 20.000000',
+            `   Time Window: startTimestamp=${a.startTs} | endTimestamp=${a.startTs + a.durationS}`,
+            a.distanceKm
+              ? `   Duration: ${clock(a.durationS)} | Distance: ${a.distanceKm} km`
+              : `   Duration: ${clock(a.durationS)} | Sets: 12`,
+            `   Avg HR: ${a.avgHr} bpm | Calories: ${a.calories} kcal`,
+            `   LabelId: ${a.labelId} | SportType: ${a.sportType}`,
+          ].join('\n'));
+          return [`Sport Records — ${start} to ${end} (${shown.length} records)`, '========================', '', blocks.join('\n\n')]
+            .join('\n').trimEnd();
+        }
+
+        case 'queryActivitySummary': {
+          const a = account.find(args.labelId);
+          if (!a) return null;
+          return [
+            `🏃 ${a.sportName} Activity Details`, '========================================', '',
+            `Workout Time: ${clock(a.durationS)}`,
+            a.distanceKm && `Distance: ${a.distanceKm} km`,
+            `Calories: ${a.calories} kcal`,
+            `Average Heart Rate: ${a.avgHr} bpm`,
+            a.distanceKm && `Elevation Gain / Loss: ${a.trainingLoad * 2} m / ${a.trainingLoad * 2 - 5} m`,
+            `Training Load: ${a.trainingLoad}`,
+            'Aerobic TE: 2.9', 'Anaerobic TE: 0.4', 'Training Focus: Base',
+          ].filter(Boolean).join('\n');
+        }
+
+        case 'queryDailyHealthData': {
+          const blocks = daysNewestFirst().map(day => {
+            const n = dayNumber(day);
+            const lines = [
+              `--- ${day.replace(/-/g, '')} ---`,
+              `Steps: ${(4000 + (n % 9) * 1111).toLocaleString('en-US')} | Calories: ${300 + (n % 5) * 100} kcal | Exercise: ${n % 3 === 0 ? '0 min' : '1h 5min'} | Floors: ${n % 30}`,
+              `Average Stress: ${25 + (n % 40)}`,
+              `Heart Rate: Avg ${60 + (n % 20)} bpm | Min ${44 + (n % 6)} bpm | Max ${120 + (n % 50)} bpm`,
+              `Test RHR: ${n % 4 === 0 ? 'No data' : `${50 + (n % 6)} bpm`}`,
+            ];
+            if (day !== account.today) {
+              lines.push('Sleep Summary:',
+                `  Total: ${7 + (n % 2)}h ${n % 60}min | Deep: 1h ${n % 50}min | Light: 4h ${n % 40}min | REM: 1h ${n % 30}min | Awake: ${10 + (n % 30)} min`,
+                `  Sleep HR: Avg ${52 + (n % 8)} bpm | Min ${45 + (n % 6)} bpm | Max ${70 + (n % 15)} bpm`);
+            }
+            return lines.join('\n');
+          });
+          return [`Daily Health Data — Last ${blocks.length} days | Resting HR (current): 52 bpm | HRV Baseline: 40 ms`,
+            'Note: sleep entries are dated by their wake-up day.', '', blocks.join('\n\n')].join('\n').trimEnd();
+        }
+
+        case 'querySleepOverview': {
+          const blocks = daysNewestFirst().reverse().map(day => {
+            const n = dayNumber(day);
+            if (day === account.today) return `${day}\nSleep Score: 0\nSleep detail for this day is not available yet.`;
+            return [
+              day, `Sleep Score: ${60 + (n % 38)}`, `Daily Sleep: ${7 + (n % 2)}h ${n % 60}min (incl. naps)`,
+              `Main Sleep (asleep): ${6 + (n % 2)}h ${n % 60}min`, `Main Sleep Period (incl. awake): ${7 + (n % 2)}h ${n % 60}min`,
+              'Sleep metrics scope: daily', 'Deep Sleep Ratio: 20%', `Awake Time: ${10 + (n % 30)} min`,
+              `Awake Count (>5 min): ${n % 3}`, `Main Sleep Window: ${shift(day, -1)} 22:30 - ${day} 06:30`, 'Naps Total: 0 min',
+            ].join('\n');
+          });
+          return ['Sleep Overview', '========================',
+            'Note: each record below is dated by its wake-up day.', '', blocks.join('\n\n')].join('\n').trimEnd();
+        }
+
+        case 'querySleepHrv': {
+          const [start, end] = range();
+          const nights = daysNewestFirst().filter(day => day !== account.today);
+          const assessed = nights.map(day => {
+            const n = dayNumber(day);
+            return `${day}:\n  HRV Avg: ${45 + (n % 30)} ms — ${n % 30 < 5 ? 'Low' : 'Normal'}\n  Normal Range: 50 - 78 ms\n  Baseline: 64 ms`;
+          });
+          const series = nights.map(day => `${day}:\n  timestamp=${utc(day) / 1000}, timezone=-20, hrv=55 ms, status=4, confidence=100000`);
+          return [`Sleep HRV — ${start} to ${end}`, '========================',
+            'Note: dates are wake-up days (each value comes from the night that ended that morning).', '',
+            `HRV Assessment — Last ${nights.length} days`, '========================', '', assessed.join('\n'), '',
+            `Sleep HRV Time Series — Last ${nights.length} days`, '========================', '', series.join('\n')].join('\n').trimEnd();
+        }
+
+        case 'queryEvoLab': {
+          const [start, end] = range();
+          if (args.section === 'recovery') {
+            return [`Recovery — ${start} to ${end}`,
+              ...daysNewestFirst().map(day => `${day}: ${55 + (dayNumber(day) % 45)} %`)].join('\n');
+          }
+          return [`EvoLab — ${start} to ${end}`, ...daysNewestFirst().map(day => {
+            const n = dayNumber(day);
+            const long = 60 + (n % 30);
+            const short = long + (n % 40) - 10;
+            const fitness = n % 2 === 0 ? 'VO2max 51, running level 84.5, threshold pace 4:20 /km, threshold HR 168 bpm, ' : '';
+            return `${day}: ${fitness}load 6-week ${long}, load 7-day ${short}, ratio ${(short / long).toFixed(2)}`;
+          })].join('\n');
+        }
+
+        default:
+          return `${name} sample`;
+      }
+    },
+
+    // The whole tool result, as the Coros connection hands it over.
+    answer(name, args = {}) {
+      const custom = account.override ? account.override(name, args) : undefined;
+      const text = custom !== undefined ? custom : account.text(name, args);
+      if (text === null) return { isError: true, content: [{ type: 'text', text: 'Activity not found.' }] };
+      return { content: [{ type: 'text', text: asSent(text) }] };
+    },
+  };
+  return account;
+}
+
+const earliest = (a, b) => (a < b ? a : b);
+
+// Stands in for src/coros/client.js: same shape, but the answers come from the fake account.
+//   client.calls        every call made: { name, args, keep }
+//   client.failOnCall   the call number that fails as if the network dropped (null = never)
+export function standInClient(account, db) {
+  const client = {
+    calls: [],
+    failOnCall: null,
+    async withSession(work) {
+      return work({
+        async callTool(name, args = {}, { keep = false } = {}) {
+          client.calls.push({ name, args, keep });
+          if (client.calls.length === client.failOnCall) throw new Error('fetch failed');
+          const result = account.answer(name, args);
+          await db.saveRawResponse({ tool: name, args, isError: Boolean(result.isError), body: result, keep });
+          if (result.isError) throw new CorosToolError(name, textOf(result));
+          return result;
+        },
+      });
+    },
+  };
+  return client;
+}

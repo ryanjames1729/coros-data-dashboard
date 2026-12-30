@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createDb, createSupabaseDb, supabaseUrlProblem } from '../src/db.js';
+import { createDb, createMemoryDb, createSupabaseDb, supabaseUrlProblem } from '../src/db.js';
 
 // A stand-in for the Supabase client that answers the one query check() makes.
 const fakeClient = answer => ({
@@ -66,4 +66,190 @@ test('a web page or a very long reply from Supabase is summarised, not passed on
     from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ error: { message: page } }) }) }) }),
   });
   await assert.rejects(reading.getSetting('x'), err => /web page instead of data/.test(err.message) && err.message.length < 400);
+});
+
+// ── Activities and daily values, through a small stand-in for Supabase ──────
+//
+// It keeps rows in memory and understands the handful of query steps the app uses. Like
+// Supabase, a bulk upsert writes every column named in ANY of its rows to ALL of them, so a
+// row lacking a column would have it blanked: the test below checks the app prevents that.
+
+function memorySupabase() {
+  const tables = { activities: [], daily_metrics: [], raw_responses: [], settings: [] };
+  const keys = { activities: 'label_id', daily_metrics: 'day', raw_responses: 'id', settings: 'key' };
+  const log = [];
+
+  const from = table => {
+    const q = { table, action: 'select', filters: [], orders: [], rows: null, limitTo: null, window: null, single: false, returning: false };
+    const test = row => q.filters.every(filter => filter(row));
+    const api = {
+      select() { if (q.action !== 'select') q.returning = true; return api; },
+      insert(row) { q.action = 'insert'; q.rows = [row]; return api; },
+      upsert(rows) { q.action = 'upsert'; q.rows = Array.isArray(rows) ? rows : [rows]; return api; },
+      update(patch) { q.action = 'update'; q.patch = patch; return api; },
+      delete() { q.action = 'delete'; return api; },
+      eq(column, value) { q.filters.push(row => row[column] === value); return api; },
+      in(column, values) { q.filters.push(row => values.includes(row[column])); return api; },
+      is(column, value) { q.filters.push(row => (row[column] ?? null) === value); return api; },
+      lt(column, value) { q.filters.push(row => row[column] < value); return api; },
+      gte(column, value) { q.filters.push(row => row[column] >= value); return api; },
+      lte(column, value) { q.filters.push(row => row[column] <= value); return api; },
+      not(column, operator, value) {
+        assert.equal(operator, 'in');
+        const list = value.slice(1, -1).split(',').map(item => item.replace(/^"|"$/g, ''));
+        q.filters.push(row => !list.includes(row[column]));
+        return api;
+      },
+      order(column, { ascending = true } = {}) { q.orders.push([column, ascending]); return api; },
+      limit(count) { q.limitTo = count; return api; },
+      range(first, last) { q.window = [first, last]; return api; },
+      maybeSingle() { q.single = true; return api; },
+      then(resolve, reject) { return Promise.resolve().then(run).then(resolve, reject); },
+    };
+
+    function run() {
+      const rows = tables[table];
+      const key = keys[table];
+      log.push({ table, action: q.action, count: q.rows ? q.rows.length : undefined });
+      if (q.action === 'insert') {
+        rows.push({ id: rows.length + 1, fetched_at: new Date().toISOString(), ...structuredClone(q.rows[0]) });
+        return { data: null, error: null };
+      }
+      if (q.action === 'upsert') {
+        const columns = [...new Set(q.rows.flatMap(Object.keys))];
+        for (const incoming of q.rows) {
+          const full = Object.fromEntries(columns.map(column => [column, incoming[column] ?? null]));
+          const existing = rows.find(row => row[key] === incoming[key]);
+          if (existing) Object.assign(existing, full);
+          else rows.push(table === 'activities' ? { summary_tries: 0, summary_at: null, ...full } : full);
+        }
+        return { data: null, error: null };
+      }
+      if (q.action === 'update') {
+        rows.filter(test).forEach(row => Object.assign(row, q.patch));
+        return { data: null, error: null };
+      }
+      if (q.action === 'delete') {
+        const gone = rows.filter(test);
+        tables[table] = rows.filter(row => !gone.includes(row));
+        return { data: q.returning ? gone : null, error: null };
+      }
+      let found = rows.filter(test);
+      for (const [column, ascending] of [...q.orders].reverse()) {
+        found = [...found].sort((a, b) => (a[column] === b[column] ? 0 : (a[column] < b[column] ? -1 : 1)) * (ascending ? 1 : -1));
+      }
+      if (q.window) found = found.slice(q.window[0], q.window[1] + 1);
+      if (q.limitTo !== null) found = found.slice(0, q.limitTo);
+      return { data: q.single ? (found[0] ?? null) : structuredClone(found), error: null };
+    }
+    return api;
+  };
+  return { from, tables: () => tables, log };
+}
+
+const activity = (id, day, extra = {}) => ({
+  label_id: id, sport_type: 100, sport_name: 'Outdoor Run', local_date: day, start_ts: 1, end_ts: 2,
+  duration_s: 1800, distance_m: 5000, avg_hr: 140, calories: 300, location: 'Riverside Run', ...extra,
+});
+
+for (const [kind, make] of [['memory', () => createMemoryDb()], ['Supabase', () => createSupabaseDb(memorySupabase())]]) {
+  test(`${kind}: saving the same activities twice adds them once, and says how many were new`, async () => {
+    const db = make();
+    assert.deepEqual(await db.upsertActivities([activity('11', '2030-03-01'), activity('12', '2030-03-02')]), { added: 2 });
+    assert.deepEqual(await db.upsertActivities([activity('12', '2030-03-02'), activity('13', '2030-03-03')]), { added: 1 });
+    assert.equal((await db.stats()).activities.total, 3);
+  });
+
+  test(`${kind}: refreshing an activity from the list keeps the summary already fetched`, async () => {
+    const db = make();
+    await db.upsertActivities([activity('11', '2030-03-01')]);
+    await db.saveActivitySummary('11', { training_load: 88, summary: { 'Training Load': '88' } });
+    await db.upsertActivities([activity('11', '2030-03-01', { calories: 333 })]);
+    assert.deepEqual(await db.activitiesNeedingSummary(10), []);
+    assert.equal((await db.stats()).activities.withSummary, 1);
+  });
+
+  test(`${kind}: activities waiting for a summary come newest first, and give up after repeated failures`, async () => {
+    const db = make();
+    await db.upsertActivities([
+      activity('11', '2030-03-01'), activity('12', '2030-03-05', { start_ts: 10 }),
+      activity('13', '2030-03-05', { start_ts: 20 }), activity('14', '2030-03-03'),
+    ]);
+    assert.deepEqual((await db.activitiesNeedingSummary(3)).map(row => row.label_id), ['13', '12', '14']);
+    for (let tries = 0; tries < 3; tries += 1) await db.noteSummaryFailure('13');
+    assert.deepEqual((await db.activitiesNeedingSummary(3)).map(row => row.label_id), ['12', '14', '11']);
+  });
+
+  test(`${kind}: removing deleted activities touches only the days asked about`, async () => {
+    const db = make();
+    await db.upsertActivities([
+      activity('11', '2030-02-27'), activity('12', '2030-03-01'), activity('13', '2030-03-02'), activity('14', '2030-03-08'),
+    ]);
+    assert.equal(await db.removeActivitiesMissing('2030-03-01', '2030-03-07', ['12']), 1);
+    assert.equal(await db.removeActivitiesMissing('2030-03-01', '2030-03-07', ['12']), 0);
+    assert.equal((await db.stats()).activities.total, 3);
+    assert.equal(await db.removeActivitiesMissing('2030-03-08', '2030-03-08', []), 1, 'an empty day clears that day');
+    assert.equal((await db.stats()).activities.total, 2);
+  });
+
+  test(`${kind}: daily values from different sources fill one row without blanking each other`, async () => {
+    const db = make();
+    await db.upsertDaily([{ day: '2030-03-01', steps: 9000, hr_min: 47 }, { day: '2030-03-02', steps: 4000, hr_min: 49 }]);
+    await db.upsertDaily([{ day: '2030-03-01', hrv_avg: 61 }]);
+    // Rows with different columns in one go: the resting heart rate exists for one day only.
+    await db.upsertDaily([{ day: '2030-03-02', resting_hr: 52 }, { day: '2030-03-01', recovery_pct: 90 }]);
+
+    const rows = kind === 'memory' ? [...db.daily.values()] : null;
+    const stats = await db.stats();
+    assert.deepEqual(stats.daily, { days: 2, firstDay: '2030-03-01', lastDay: '2030-03-02' });
+    if (rows) {
+      assert.deepEqual(rows.find(row => row.day === '2030-03-01'),
+        { day: '2030-03-01', steps: 9000, hr_min: 47, hrv_avg: 61, recovery_pct: 90 });
+    }
+  });
+
+  test(`${kind}: counts for Settings are grouped by month, newest first`, async () => {
+    const db = make();
+    await db.upsertActivities([
+      activity('11', '2030-01-30'), activity('12', '2030-03-01'), activity('13', '2030-03-02'), activity('14', '2029-12-31'),
+    ]);
+    const { activities } = await db.stats();
+    assert.deepEqual(activities.byMonth, [
+      { month: '2030-03', count: 2 }, { month: '2030-01', count: 1 }, { month: '2029-12', count: 1 },
+    ]);
+    assert.deepEqual([activities.firstDay, activities.lastDay], ['2029-12-31', '2030-03-02']);
+  });
+}
+
+test('Supabase: a mixed batch of daily values is sent in separate requests so no column is blanked', async () => {
+  const supabase = memorySupabase();
+  const db = createSupabaseDb(supabase);
+  await db.upsertDaily([{ day: '2030-03-01', steps: 9000 }, { day: '2030-03-02', steps: 4000 }]);
+  await db.upsertDaily([{ day: '2030-03-02', resting_hr: 52 }, { day: '2030-03-01', recovery_pct: 90 }]);
+
+  const rows = supabase.tables().daily_metrics;
+  assert.equal(rows.find(row => row.day === '2030-03-01').steps, 9000);
+  assert.equal(rows.find(row => row.day === '2030-03-01').recovery_pct, 90);
+  assert.equal(rows.find(row => row.day === '2030-03-02').steps, 4000);
+  assert.equal(rows.find(row => row.day === '2030-03-02').resting_hr, 52);
+  assert.equal(supabase.log.filter(entry => entry.action === 'upsert').length, 3);
+});
+
+test('Supabase: counting more activities than one page holds reads every page', async () => {
+  const supabase = memorySupabase();
+  const db = createSupabaseDb(supabase);
+  const many = Array.from({ length: 2300 }, (_, index) => activity(String(100000 + index), '2030-03-01'));
+  for (let from = 0; from < many.length; from += 500) await db.upsertActivities(many.slice(from, from + 500));
+  assert.equal((await db.stats()).activities.total, 2300);
+});
+
+test('Supabase: tidying old responses removes routine ones only', async () => {
+  const supabase = memorySupabase();
+  const db = createSupabaseDb(supabase);
+  await db.saveRawResponse({ tool: 'queryEvoLab', args: {}, body: {} });
+  await db.saveRawResponse({ tool: 'querySportRecords', args: {}, body: {}, keep: true });
+  const future = new Date(Date.now() + 60_000).toISOString();
+  assert.equal(await db.pruneRawResponses(new Date(Date.now() - 60_000).toISOString()), 0);
+  assert.equal(await db.pruneRawResponses(future), 1);
+  assert.deepEqual(supabase.tables().raw_responses.map(row => row.tool), ['querySportRecords']);
 });

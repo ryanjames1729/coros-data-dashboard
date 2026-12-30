@@ -13,8 +13,11 @@
 //   GET  /api/coros/check        → the last check's summary
 //   GET  /api/coros/sample-pack  → the last check's full responses, as a download
 //
+//   POST /api/sync          → starts a sync in the background (202), or 409 if one is running
+//   GET  /api/sync-status   → whether a sync is running, how the last one went, and counts
+//
 // Every /api route except login and logout needs a signed session cookie. So do the two
-// /auth/coros pages.
+// /auth/coros pages. The two sync routes also accept the hourly job's x-cron-secret header.
 
 import express from 'express';
 import path from 'node:path';
@@ -25,8 +28,10 @@ import { createVault } from './src/crypto.js';
 import { createCorosAuth, DEFAULT_MCP_URL, CALLBACK_PATH } from './src/coros/oauth.js';
 import { createCorosClient } from './src/coros/client.js';
 import { runConnectionCheck, summarize, CHECK_SETTING } from './src/coros/check.js';
+import { createSync } from './src/sync.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const MIN_HOURLY_GAP_MS = 55 * 60_000;
 
 export function createApp({
   env = process.env,
@@ -42,6 +47,7 @@ export function createApp({
   const auth = createAuth({
     password: env.DASHBOARD_PASSWORD,
     sessionSecret: env.SESSION_SECRET,
+    cronSecret: env.CRON_SECRET,
     now,
   });
 
@@ -55,6 +61,7 @@ export function createApp({
     ...corosOptions.auth,
   });
   const coros = createCorosClient({ auth: corosAuth, db, fetchFn, now, ...corosOptions.client });
+  const sync = createSync({ client: coros, db, now, ...corosOptions.sync });
 
   app.use((req, res, next) => {
     res.set({
@@ -78,6 +85,58 @@ export function createApp({
 
   app.post('/api/login', auth.login);
   app.post('/api/logout', auth.logout);
+
+  // ── Sync: open to a signed-in browser and to the hourly job ────────────────
+
+  app.post('/api/sync', auth.requireSessionOrCron, async (req, res, next) => {
+    try {
+      if (sync.isRunning()) {
+        return res.status(409).json({ ok: false, code: 'busy', error: 'A sync is already running.' });
+      }
+      const connection = await corosAuth.status();
+      if (connection.state !== 'connected') {
+        return res.status(409).json({
+          ok: false, code: 'not_connected', error: 'Coros is not connected. Connect it from Settings first.',
+        });
+      }
+      // Coros asks for at least an hour between scheduled polls. GitHub's timer can run late
+      // and then on time, so a scheduled start too soon after the last one is skipped.
+      if (req.viaCron) {
+        const last = (await sync.status()).lastRun;
+        const sinceLast = last && last.trigger === 'hourly' ? now() - Date.parse(last.startedAt) : Infinity;
+        if (sinceLast < MIN_HOURLY_GAP_MS) {
+          return res.json({ ok: true, started: false, code: 'too_soon' });
+        }
+      }
+      sync.start(req.viaCron ? 'hourly' : 'manual');
+      res.status(202).json({ ok: true, started: true });
+    } catch (err) { next(err); }
+  });
+
+  app.get('/api/sync-status', auth.requireSessionOrCron, async (req, res, next) => {
+    try {
+      const status = await sync.status();
+      if (req.viaCron) {
+        // The hourly job's log is public (it runs in a public repository), so it is told
+        // only whether the run worked: no dates, counts or messages.
+        const last = status.lastRun;
+        return res.json({
+          ok: true,
+          syncing: status.syncing,
+          lastRun: last && {
+            startedAt: last.startedAt,
+            finishedAt: last.finishedAt,
+            calls: last.calls,
+            failed: Boolean(last.error),
+            errorCode: last.error ? last.error.code : null,
+            warnings: last.warnings.length,
+          },
+        });
+      }
+      res.json({ ok: true, ...status, stored: await db.stats() });
+    } catch (err) { next(err); }
+  });
+
   app.use('/api', auth.requireSession);
 
   app.get('/api/me', (req, res) => res.json({ ok: true }));
@@ -183,6 +242,7 @@ export function createApp({
     res.status(status).type('text').send(error);
   });
 
+  app.locals.sync = sync;   // lets tests wait for a background sync to finish
   return app;
 }
 

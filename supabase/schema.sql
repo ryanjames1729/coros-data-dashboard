@@ -44,3 +44,93 @@ create table if not exists raw_responses (
 create index if not exists raw_responses_tool_time on raw_responses (tool, fetched_at desc);
 
 alter table raw_responses enable row level security;
+
+-- Routine hourly responses are tidied away after two weeks; the ones from the one-off
+-- twelve-month history load are marked to keep.
+alter table raw_responses add column if not exists keep boolean not null default false;
+
+-- One row per recorded activity. The first group of columns comes from the Coros activity
+-- list; the second from that activity's summary, fetched afterwards. Start coordinates are
+-- deliberately not stored.
+create table if not exists activities (
+  label_id       text primary key,          -- Coros's id for the activity
+  sport_type     integer not null,          -- Coros's sport code, e.g. 100 outdoor run
+  sport_name     text not null,
+  local_date     date not null,             -- the day it started, in the account's time zone
+  start_ts       bigint,                    -- seconds since 1970
+  end_ts         bigint,
+  duration_s     integer,
+  distance_m     integer,
+  avg_hr         integer,
+  calories       integer,
+  location       text,
+
+  training_load  integer,
+  elev_gain_m    integer,
+  elev_loss_m    integer,
+  aerobic_te     numeric,
+  anaerobic_te   numeric,
+  training_focus text,
+  max_hr         integer,
+  summary        jsonb,                     -- every line of the summary, as received
+  summary_at     timestamptz,
+  summary_tries  integer not null default 0,
+
+  updated_at     timestamptz not null default now()
+);
+
+create index if not exists activities_local_date on activities (local_date desc);
+
+alter table activities enable row level security;
+
+-- One row per day: health, sleep, overnight HRV, training load and recovery.
+create table if not exists daily_metrics (
+  day               date primary key,       -- in the account's time zone; sleep by wake-up day
+
+  steps             integer,
+  calories          integer,
+  exercise_min      integer,
+  floors            integer,
+  stress_avg        integer,
+  hr_avg            integer,
+  hr_min            integer,
+  hr_max            integer,
+  test_rhr          integer,
+  resting_hr        integer,                -- Coros's current resting heart rate, noted each sync
+  sleep_total_min   integer,
+  sleep_deep_min    integer,
+  sleep_light_min   integer,
+  sleep_rem_min     integer,
+  sleep_awake_min   integer,
+  sleep_hr_avg      integer,
+  sleep_hr_min      integer,
+  sleep_hr_max      integer,
+
+  sleep_score       integer,
+  sleep_daily_min   integer,                -- including naps
+  sleep_asleep_min  integer,                -- main sleep, time asleep
+  sleep_period_min  integer,                -- main sleep, including time awake
+  sleep_awake_count integer,
+  sleep_start       text,                   -- local time, YYYY-MM-DD HH:MM
+  sleep_end         text,
+  naps_min          integer,
+
+  hrv_avg           integer,
+  hrv_status        text,
+  hrv_low           integer,                -- Coros's normal range for that day
+  hrv_high          integer,
+  hrv_baseline      integer,
+
+  load_7d           numeric,                -- Coros short-term training load
+  load_6w           numeric,                -- Coros long-term training load
+  load_ratio        numeric,
+  vo2max            numeric,
+  running_level     numeric,
+  threshold_pace_s  integer,                -- seconds per km
+  threshold_hr      integer,
+  recovery_pct      integer,
+
+  updated_at        timestamptz not null default now()
+);
+
+alter table daily_metrics enable row level security;

@@ -1,0 +1,94 @@
+# Keeps the dashboard's Coros data current, so nobody has to press "Sync now".
+#
+# Every hour it asks the dashboard to sync, waits for it to finish, and fails (GitHub emails
+# you) if the sync did not complete. Until CRON_SECRET is set it does nothing and says so. The sync itself runs on the dashboard, not here: this
+# job never sees Coros tokens or training data. Because this repository is public, so is
+# this job's log, and the dashboard tells it only whether the run worked.
+#
+# One-time setup:
+#   1. Pick a long random string (a password manager's generator is fine).
+#   2. Render → the dashboard service → Environment → add CRON_SECRET with that value.
+#   3. GitHub → this repo → Settings → Secrets and variables → Actions → New repository
+#      secret → name CRON_SECRET, same value.
+#
+# Run it by hand any time from the Actions tab → "Hourly Coros sync" → Run workflow.
+#
+# GitHub pauses scheduled jobs in a repository with no activity for 60 days and emails you
+# first; pressing "Enable workflow" on the Actions tab turns it back on.
+
+name: Hourly Coros sync
+
+on:
+  schedule:
+    - cron: '17 * * * *'   # once an hour, at 17 minutes past
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: hourly-coros-sync
+  cancel-in-progress: false
+
+env:
+  DASHBOARD_URL: https://coros-data-dashboard.onrender.com
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Start the sync
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::warning::The CRON_SECRET repository secret is not set, so nothing was synced. See the setup notes at the top of this workflow."
+            echo "SKIPPED=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          # The free Render instance sleeps when idle and can take a minute to wake up
+          code=$(curl -sS -o response.json -w '%{http_code}' -X POST \
+            --retry 5 --retry-delay 20 --retry-all-errors --max-time 120 \
+            -H "x-cron-secret: $CRON_SECRET" "$DASHBOARD_URL/api/sync")
+          case "$code" in
+            202) echo "Sync started." ;;
+            200) echo "The last hourly sync was less than an hour ago, so this one was skipped."
+                 echo "SKIPPED=1" >> "$GITHUB_ENV" ;;
+            409)
+              if [ "$(jq -r '.code' response.json)" = "not_connected" ]; then
+                echo "::error::Coros is not connected. Open the dashboard → Settings → Connect Coros."
+                exit 1
+              fi
+              echo "A sync was already running; waiting for it." ;;
+            401) echo "::error::The dashboard rejected the secret. CRON_SECRET must be the same on Render and in this repository's secrets."; exit 1 ;;
+            *)   echo "::error::Unexpected response from the dashboard (HTTP $code)."; exit 1 ;;
+          esac
+
+      - name: Wait for it to finish and check the result
+        if: env.SKIPPED != '1'
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          for attempt in $(seq 1 40); do
+            sleep 15
+            curl -sS --max-time 60 -H "x-cron-secret: $CRON_SECRET" "$DASHBOARD_URL/api/sync-status" -o status.json || continue
+            [ "$(jq -r '.syncing' status.json)" = "false" ] && break
+            echo "Still syncing… ($attempt)"
+          done
+
+          if [ "$(jq -r '.syncing' status.json)" != "false" ]; then
+            echo "::error::The sync did not finish within 10 minutes."
+            exit 1
+          fi
+
+          echo "Coros requests used: $(jq -r '.lastRun.calls // 0' status.json)"
+          warnings=$(jq -r '.lastRun.warnings // 0' status.json)
+          if [ "$warnings" != "0" ]; then
+            echo "::warning::$warnings item(s) were skipped. Details are on the dashboard under Settings → Sync."
+          fi
+          if [ "$(jq -r '.lastRun.failed' status.json)" != "false" ]; then
+            echo "::error::The sync stopped early ($(jq -r '.lastRun.errorCode // "unknown"' status.json)). Details are on the dashboard under Settings → Sync."
+            exit 1
+          fi
+          echo "Sync finished."

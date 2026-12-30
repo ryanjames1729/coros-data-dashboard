@@ -10,6 +10,16 @@
 //   getConnection()              the one Coros connection row, or null
 //   updateConnection(patch)      create or change that row; only the given columns change
 //   saveRawResponse(row)         keep a Coros response exactly as received
+//   pruneRawResponses(before)    drop routine responses older than `before`; history ones stay
+//
+//   upsertActivities(rows)       add or refresh activities from the Coros list → { added }
+//   removeActivitiesMissing(start, end, keepIds)   drop activities Coros no longer lists
+//   activitiesNeedingSummary(n)  newest activities whose summary has not been fetched
+//   saveActivitySummary(id, patch) / noteSummaryFailure(id)
+//   upsertDaily(rows)            add or refresh per-day values; only the given columns change
+//   stats()                      counts for the Settings screen
+//
+// Dates are text in YYYY-MM-DD form, in the Coros account's own time zone.
 
 import { createClient } from '@supabase/supabase-js';
 
@@ -66,6 +76,14 @@ export function createUnavailableDb(message) {
     getConnection: fail,
     updateConnection: fail,
     saveRawResponse: fail,
+    pruneRawResponses: fail,
+    upsertActivities: fail,
+    removeActivitiesMissing: fail,
+    activitiesNeedingSummary: fail,
+    saveActivitySummary: fail,
+    noteSummaryFailure: fail,
+    upsertDaily: fail,
+    stats: fail,
   };
 }
 
@@ -73,10 +91,12 @@ export function createMemoryDb() {
   const settings = new Map();
   let connection = null;
   const rawResponses = [];
+  const activities = new Map();   // label_id -> row
+  const daily = new Map();        // day -> row
 
   return {
     kind: 'memory',
-    rawResponses,   // read by tests
+    rawResponses, activities, daily,   // read by tests
 
     async check() {
       return {
@@ -99,10 +119,106 @@ export function createMemoryDb() {
       connection = { id: 1, ...connection, ...patch, updated_at: new Date().toISOString() };
     },
 
-    async saveRawResponse({ tool, args = {}, isError = false, body }) {
-      rawResponses.push(structuredClone({ tool, args, is_error: isError, body, fetched_at: new Date().toISOString() }));
+    async saveRawResponse({ tool, args = {}, isError = false, body, keep = false }) {
+      rawResponses.push(structuredClone({
+        tool, args, is_error: isError, body, keep, fetched_at: new Date().toISOString(),
+      }));
+    },
+    async pruneRawResponses(before) {
+      const kept = rawResponses.filter(row => row.keep || row.fetched_at >= before);
+      const removed = rawResponses.length - kept.length;
+      rawResponses.splice(0, rawResponses.length, ...kept);
+      return removed;
+    },
+
+    async upsertActivities(rows) {
+      let added = 0;
+      for (const row of rows) {
+        if (!activities.has(row.label_id)) added += 1;
+        activities.set(row.label_id, { summary_tries: 0, summary_at: null, ...activities.get(row.label_id), ...row });
+      }
+      return { added };
+    },
+    async removeActivitiesMissing(start, end, keepIds) {
+      let removed = 0;
+      for (const [id, row] of activities) {
+        if (row.local_date >= start && row.local_date <= end && !keepIds.includes(id)) {
+          activities.delete(id);
+          removed += 1;
+        }
+      }
+      return removed;
+    },
+    async activitiesNeedingSummary(limit) {
+      return [...activities.values()]
+        .filter(row => !row.summary_at && row.summary_tries < MAX_SUMMARY_TRIES)
+        .sort(newestFirst).slice(0, limit)
+        .map(({ label_id, sport_type }) => ({ label_id, sport_type }));
+    },
+    async saveActivitySummary(labelId, patch) {
+      const row = activities.get(labelId);
+      if (row) Object.assign(row, patch, { summary_at: new Date().toISOString() });
+    },
+    async noteSummaryFailure(labelId) {
+      const row = activities.get(labelId);
+      if (row) row.summary_tries += 1;
+    },
+
+    async upsertDaily(rows) {
+      for (const row of rows) daily.set(row.day, { ...daily.get(row.day), ...row });
+    },
+
+    async stats() {
+      return summarizeStats([...activities.values()], [...daily.keys()].sort());
     },
   };
+}
+
+// An activity's summary is asked for at most this many times before it is left alone.
+export const MAX_SUMMARY_TRIES = 3;
+
+const newestFirst = (a, b) => (a.local_date === b.local_date
+  ? (b.start_ts || 0) - (a.start_ts || 0)
+  : (a.local_date < b.local_date ? 1 : -1));
+
+function summarizeStats(activityRows, sortedDays) {
+  const months = new Map();
+  let first = null;
+  let last = null;
+  let withSummary = 0;
+  for (const row of activityRows) {
+    const month = row.local_date.slice(0, 7);
+    months.set(month, (months.get(month) || 0) + 1);
+    if (!first || row.local_date < first) first = row.local_date;
+    if (!last || row.local_date > last) last = row.local_date;
+    if (row.summary_at) withSummary += 1;
+  }
+  return {
+    activities: {
+      total: activityRows.length,
+      withSummary,
+      firstDay: first,
+      lastDay: last,
+      byMonth: [...months].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([month, count]) => ({ month, count })),
+    },
+    daily: {
+      days: sortedDays.length,
+      firstDay: sortedDays[0] || null,
+      lastDay: sortedDays[sortedDays.length - 1] || null,
+    },
+  };
+}
+
+// Rows sent to Supabase in one request must all carry the same columns, or the columns a row
+// lacks would be overwritten with nothing. Group them by the columns they carry.
+function byColumns(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const signature = Object.keys(row).sort().join(',');
+    if (!groups.has(signature)) groups.set(signature, []);
+    groups.get(signature).push(row);
+  }
+  return [...groups.values()];
 }
 
 export function createSupabaseDb(client) {
@@ -118,13 +234,19 @@ export function createSupabaseDb(client) {
     // Confirms the project is reachable and the tables from supabase/schema.sql exist.
     async check() {
       try {
-        for (const [table, column] of [['settings', 'key'], ['coros_connection', 'id'], ['raw_responses', 'id']]) {
+        const tables = [
+          ['settings', 'key'], ['coros_connection', 'id'], ['raw_responses', 'keep'],
+          ['activities', 'label_id'], ['daily_metrics', 'day'],
+        ];
+        for (const [table, column] of tables) {
           const { error } = await client.from(table).select(column).limit(1);
           if (!error) continue;
-          if (error.code === '42P01' || error.code === 'PGRST205') {
+          // Missing table, or a column added by a later version of the schema.
+          if (['42P01', 'PGRST205', '42703', 'PGRST204'].includes(error.code)) {
             return {
               state: 'needs_schema',
-              message: `Connected, but the ${table} table is missing. Run supabase/schema.sql in the Supabase SQL editor.`,
+              message: `Connected, but the ${table} table is missing or out of date. `
+                + 'Run supabase/schema.sql in the Supabase SQL editor.',
             };
           }
           return { state: 'error', message: `Supabase answered with an error: ${describe(error.message)}` };
@@ -153,9 +275,74 @@ export function createSupabaseDb(client) {
         .upsert({ id: 1, ...patch, updated_at: new Date().toISOString() }), 'save the Coros connection');
     },
 
-    async saveRawResponse({ tool, args = {}, isError = false, body }) {
-      done(await client.from('raw_responses').insert({ tool, args, is_error: isError, body }),
+    async saveRawResponse({ tool, args = {}, isError = false, body, keep = false }) {
+      done(await client.from('raw_responses').insert({ tool, args, is_error: isError, body, keep }),
         'save a Coros response');
+    },
+    async pruneRawResponses(before) {
+      const rows = done(await client.from('raw_responses').delete()
+        .eq('keep', false).lt('fetched_at', before).select('id'), 'tidy old Coros responses');
+      return rows ? rows.length : 0;
+    },
+
+    async upsertActivities(rows) {
+      if (rows.length === 0) return { added: 0 };
+      const ids = rows.map(row => row.label_id);
+      const known = done(await client.from('activities').select('label_id').in('label_id', ids),
+        'read activities');
+      const stamped = rows.map(row => ({ ...row, updated_at: new Date().toISOString() }));
+      for (const group of byColumns(stamped)) {
+        done(await client.from('activities').upsert(group, { onConflict: 'label_id' }), 'save activities');
+      }
+      return { added: ids.length - known.length };
+    },
+    async removeActivitiesMissing(start, end, keepIds) {
+      let query = client.from('activities').delete().gte('local_date', start).lte('local_date', end);
+      const safeIds = keepIds.filter(id => /^\d+$/.test(id));
+      if (safeIds.length > 0) query = query.not('label_id', 'in', `(${safeIds.map(id => `"${id}"`).join(',')})`);
+      const rows = done(await query.select('label_id'), 'remove deleted activities');
+      return rows ? rows.length : 0;
+    },
+    async activitiesNeedingSummary(limit) {
+      return done(await client.from('activities').select('label_id, sport_type')
+        .is('summary_at', null).lt('summary_tries', MAX_SUMMARY_TRIES)
+        .order('local_date', { ascending: false }).order('start_ts', { ascending: false })
+        .limit(limit), 'read activities');
+    },
+    async saveActivitySummary(labelId, patch) {
+      const now = new Date().toISOString();
+      done(await client.from('activities').update({ ...patch, summary_at: now, updated_at: now })
+        .eq('label_id', labelId), 'save an activity summary');
+    },
+    async noteSummaryFailure(labelId) {
+      const row = done(await client.from('activities').select('summary_tries').eq('label_id', labelId).maybeSingle(),
+        'read an activity');
+      if (!row) return;
+      done(await client.from('activities').update({ summary_tries: row.summary_tries + 1 })
+        .eq('label_id', labelId), 'save an activity');
+    },
+
+    async upsertDaily(rows) {
+      const stamped = rows.map(row => ({ ...row, updated_at: new Date().toISOString() }));
+      for (const group of byColumns(stamped)) {
+        done(await client.from('daily_metrics').upsert(group, { onConflict: 'day' }), 'save daily values');
+      }
+    },
+
+    async stats() {
+      // Supabase returns at most 1,000 rows per request, so read in pages.
+      const all = async (table, columns, order) => {
+        const rows = [];
+        for (let from = 0; ; from += 1000) {
+          const page = done(await client.from(table).select(columns).order(order).range(from, from + 999),
+            `read ${table}`);
+          rows.push(...page);
+          if (page.length < 1000) return rows;
+        }
+      };
+      const activityRows = await all('activities', 'label_id, local_date, summary_at', 'label_id');
+      const days = await all('daily_metrics', 'day', 'day');
+      return summarizeStats(activityRows, days.map(row => row.day));
     },
   };
 }

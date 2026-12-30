@@ -6,7 +6,8 @@ injury.
 
 It is being built in milestones. [SCOPE.md](SCOPE.md) says what v1 includes and
 [PLAN.md](PLAN.md) tracks progress. So far the app has password sign-in, the four tabs, a
-Settings screen that shows what is set up, and the Coros sign-in with a connection check.
+Settings screen that shows what is set up, the Coros sign-in with a connection check, and the
+hourly sync that copies twelve months of Coros data into Supabase.
 
 > This repository is public. Training data, tokens and passwords never go in it. They live in
 > Supabase and in Render's environment settings.
@@ -15,8 +16,8 @@ Settings screen that shows what is set up, and the Coros sign-in with a connecti
 
 - **Render** runs the Node and Express server.
 - **Supabase** stores the data.
-- **GitHub Actions** runs the tests on every push. From milestone M3 it also starts the
-  hourly Coros sync.
+- **GitHub Actions** runs the tests on every push and starts the hourly Coros sync. The sync
+  itself runs on Render; the Action only asks for it and checks that it finished.
 
 ## Setup
 
@@ -54,6 +55,7 @@ Settings screen that shows what is set up, and the Coros sign-in with a connecti
    | `SUPABASE_SERVICE_KEY` | The secret key from Supabase |
    | `APP_URL` | The service's public address, e.g. `https://your-app.onrender.com`, no trailing slash |
    | `TOKEN_KEY` | Any long random string. Encrypts the Coros sign-in before it is stored. Render's **Generate** button works. |
+   | `CRON_SECRET` | Any long random string. Lets the hourly job start a sync. The same value goes into GitHub (see step 5). |
 
 4. Deploy, then open the address on your phone.
 
@@ -88,6 +90,41 @@ What the connection can and cannot do:
 The app finds your regional Coros server by itself (for US accounts, `mcpus.coros.com`). If
 calls fail because your account lives in another region, set `COROS_MCP_URL` on Render to
 that region's address, for example `https://mcpeu.coros.com/mcp`, and connect again.
+
+### 5. Sync
+
+1. Run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor again. It adds
+   the tables the sync fills.
+2. In **Settings**, tap **Sync now**. The first run stores the last week and starts on the
+   history. Each run makes at most 40 requests to Coros and then stops; the twelve months of
+   history load a few weeks per run, then the details of older activities.
+3. Turn on the hourly job. Pick a long random string and save it in two places:
+   - Render → the service → **Environment** → `CRON_SECRET`
+   - GitHub → this repository → **Settings → Secrets and variables → Actions → New repository
+     secret** → name `CRON_SECRET`, same value
+
+   The job is [`.github/workflows/sync.yml`](.github/workflows/sync.yml). If the app's address
+   is not `https://coros-data-dashboard.onrender.com`, change `DASHBOARD_URL` near the top of
+   that file. To run it once by hand: **Actions → Hourly Coros sync → Run workflow**.
+4. When the history has finished, **Settings → Sync** lists the number of activities per
+   month. Compare a few months with the Coros app.
+
+How the sync behaves:
+
+- **What it stores.** Activities (sport, day, times, distance, heart rate, calories, place
+  name, training load, climb), and one row per day of health, sleep, overnight HRV, training
+  load and recovery. Start coordinates are not stored.
+- **Safe to repeat.** Running it twice changes nothing. A run that is cut off carries on from
+  the same week next time. An activity deleted in Coros is removed here at the next sync.
+- **Polite to Coros.** Requests are a second apart, each run has a fixed request budget, and
+  scheduled runs are at least an hour apart, as Coros's developer guide asks.
+- **Problems are shown, not hidden.** If Coros changes a response so it can no longer be read,
+  that week or value is listed under **Settings → Sync** and the rest still loads. The hourly
+  job fails, and GitHub emails you, only when a run stops early.
+- **The job's log is public** because this repository is. The dashboard tells the job only
+  whether the run worked: no dates, counts or details.
+- **Old responses.** Every Coros response is kept as received for two weeks so it can be read
+  again after a format change. Responses from the one-off history load are kept for good.
 
 ## Running it locally
 

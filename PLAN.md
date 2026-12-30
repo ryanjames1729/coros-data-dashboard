@@ -6,8 +6,8 @@ Eight milestones. Each one ends with something Ryan can check himself, and the b
 after each for his go-ahead.
 
 - [x] M1 Skeleton, password, deployed (live on Render)
-- [x] M2 Coros sign-in and connection check (live sign-in confirmed by Ryan on 2026-12-30; sample pack still to come)
-- [ ] M3 Sync and storage
+- [x] M2 Coros sign-in and connection check (live sign-in confirmed by Ryan on 2026-12-30; sample pack received, 16 of 16 samples worked)
+- [x] M3 Sync and storage (built and tested against a stand-in; first live sync still to be confirmed by Ryan)
 - [ ] M4 Home screen and consistency calendar
 - [ ] M5 Activity deep-dives
 - [ ] M6 Recovery trends
@@ -45,14 +45,13 @@ tool, those two files are the fix.
 | `coros_connection` | Encrypted access and refresh tokens, client ID, expiry |
 | `raw_responses` | Every Coros response as received, for re-parsing after a format change |
 | `activities` | One row per workout: sport, start, duration, distance, climb, heart rate, load |
-| `activity_laps` | Lap data for a workout, fetched the first time it is opened |
-| `daily_health` | Per day: resting HR, sleep, HRV, stress, steps |
-| `training_load` | Per day: Coros short-term and long-term load and the ratio |
+| `activity_laps` | Lap data for a workout, fetched the first time it is opened (M5) |
+| `daily_metrics` | Per day: resting HR, sleep, HRV, stress, steps, Coros short-term and long-term load, the ratio, recovery. One table instead of the two first planned, because every source is keyed by day |
 | `status_history` | Each day's green / yellow / red, its reasons, and whether an email went out |
-| `settings`, `sync_state` | Weekly targets, alert address, backfill progress, last sync |
+| `settings` | Weekly targets, alert address, and the sync's progress and last run (`sync_state`) |
 
 **Sync budget.** An hourly sync is about 6 to 8 calls covering the last 3 days. The first
-backfill walks back 12 months in week-sized windows, about 30 calls per run, and resumes where
+backfill walks back 12 months in week-sized windows, at most 40 calls per run, and resumes where
 it stopped. If a window comes back full, it is split in half and asked again, because Coros
 gives no "there is more" signal.
 
@@ -120,6 +119,24 @@ current every hour.
   call budget holds. Ryan: acceptance check 3, and the per-month activity counts on Settings
   match the Coros app.
 - **Routing:** sonnet, medium effort, main thread
+- **As built (2026-12-30):** 7 new files and 11 edited, against 9 planned. The plan left out
+  the storage functions (`src/db.js`), the hourly job's secret (`src/auth.js`), a two-line
+  change to `src/coros/client.js`, styles, the stand-in Coros account for the sync tests
+  (`tests/fixtures/fake-account.js`), storage tests and the docs. No feature was added.
+- **Learned from the real responses:**
+  - Coros's long-term load is a **6-week** figure, not 28-day. M7's first rule uses Coros's own
+    ratio, so only its wording changes.
+  - Training load and recovery history come a whole year per call, so they load on the first
+    run. This is documented by Coros but was not in the sample pack, so the first live sync
+    is where it is confirmed.
+  - How Coros answers for a week with no activities, and what a climbing activity's list
+    entry looks like, were not in the sample pack either. The parsers accept the likely
+    forms and report anything else under Settings → Sync instead of dropping it.
+  - Coros gives its current resting heart rate once per response, not per day. The sync notes
+    it against today at every run, so that series starts on the day of the first sync. Sleep
+    heart rate and the daily "test" resting heart rate do go back the full year (for M6).
+  - Each activity's training load and climb need one call per activity. New activities get
+    theirs at the next sync; the year's older ones fill in over about a day of hourly runs.
 
 ### M4 Home screen and consistency calendar
 
@@ -165,7 +182,7 @@ current every hour.
 
   | Signal | Yellow | Red |
   |---|---|---|
-  | Load ratio (7-day vs 28-day, from Coros) | above 1.3 | above 1.5 |
+  | Load ratio (7-day vs 6-week, from Coros) | above 1.3 | above 1.5 |
   | This week's training time vs the previous 4-week average, overall and per sport | 25% higher | 50% higher |
   | HRV, 7-day average | below normal range | counts as a recovery flag |
   | Resting HR, 7-day average | above normal range | counts as a recovery flag |

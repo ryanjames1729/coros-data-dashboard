@@ -1,4 +1,4 @@
-// Settings: what is set up, the Coros connection, and the connection check.
+// Settings: what is set up, the Coros connection, the sync, and the connection check.
 
 import { api, el, formatDate, SignedOut } from '../api.js';
 
@@ -98,10 +98,153 @@ function corosCard(coros, lastCheck, rerender) {
   return card;
 }
 
+// ── Sync ─────────────────────────────────────────────────────────────────────
+
+const monthName = month => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 1))
+  .toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+const dayName = day => new Date(`${day}T00:00:00Z`)
+  .toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+
+const datasetName = { activities: 'Activities', health: 'Daily health', sleep: 'Sleep', hrv: 'Overnight HRV' };
+
+function syncDetails(status) {
+  const { lastRun, history, stored, problems } = status;
+  const parts = [];
+
+  if (status.syncing) {
+    const progress = status.progress;
+    parts.push(el('p', { className: 'syncing', role: 'status' },
+      progress ? `${progress.phase}… (${progress.calls} of at most ${progress.budget} Coros requests)` : 'Syncing…'));
+  } else if (!lastRun) {
+    parts.push(el('p', { className: 'muted' }, 'Not synced yet.'));
+  } else if (lastRun.error) {
+    parts.push(el('p', { className: 'error' }, `The last sync (${formatDate(lastRun.finishedAt)}) stopped early: ${lastRun.error.message}`));
+    if (status.lastOkAt) parts.push(el('p', { className: 'muted' }, `Last complete sync: ${formatDate(status.lastOkAt)}.`));
+  } else {
+    const found = [
+      lastRun.activitiesAdded > 0 && `${lastRun.activitiesAdded} new ${lastRun.activitiesAdded === 1 ? 'activity' : 'activities'}`,
+      lastRun.activitiesRemoved > 0 && `${lastRun.activitiesRemoved} removed`,
+    ].filter(Boolean).join(', ') || 'nothing new';
+    parts.push(el('p', {}, `Last synced ${formatDate(lastRun.finishedAt)}: ${found}. `
+      + `${lastRun.calls} Coros requests, ${lastRun.trigger === 'hourly' ? 'started by the hourly job' : 'started here'}.`));
+  }
+
+  if (lastRun && lastRun.warnings.length > 0) {
+    parts.push(el('ul', { className: 'checklist compact' },
+      lastRun.warnings.map(warning => item('warn', 'Something was skipped', warning))));
+  }
+
+  if (history.started && !history.done) {
+    parts.push(el('div', { className: 'stack tight' },
+      el('p', {}, `History: ${history.weeksDone} of ${history.weeksTotal} weeks loaded.`),
+      el('progress', { max: history.weeksTotal, value: history.weeksDone }),
+      el('p', { className: 'muted small' },
+        'The rest loads by itself, a few weeks every hour. Tap Sync now to load the next few sooner.')));
+  } else if (history.done) {
+    const waiting = stored.activities.total - stored.activities.withSummary;
+    parts.push(el('p', {}, waiting > 0
+      ? `History: the last 12 months are loaded. Details for ${waiting} older ${waiting === 1 ? 'activity' : 'activities'} are still loading.`
+      : 'History: the last 12 months are loaded.'));
+  }
+  if (history.started && (!history.trainingLoadYear || !history.recoveryYear)) {
+    parts.push(el('p', { className: 'error' },
+      'Coros did not return the full year of training load or recovery. Only recent days are stored for those.'));
+  }
+
+  if (problems.length > 0) {
+    parts.push(el('div', { className: 'stack tight' },
+      el('p', { className: 'error' }, `${problems.length} ${problems.length === 1 ? 'week' : 'weeks'} of history could not be read:`),
+      el('ul', { className: 'checklist compact' }, problems.slice(0, 8).map(problem => item('bad',
+        `${datasetName[problem.dataset] || problem.dataset}, ${dayName(problem.start)} to ${dayName(problem.end)}`,
+        problem.message)))));
+  }
+
+  if (stored.activities.total > 0 || stored.daily.days > 0) {
+    parts.push(
+      el('h3', {}, 'Stored so far'),
+      el('p', { className: 'muted small' },
+        `${stored.activities.total} activities`
+        + (stored.activities.firstDay ? ` from ${dayName(stored.activities.firstDay)} to ${dayName(stored.activities.lastDay)}` : '')
+        + `. Daily health values for ${stored.daily.days} days.`),
+      el('ul', { className: 'counts' }, stored.activities.byMonth.map(({ month, count }) =>
+        el('li', {}, el('span', {}, monthName(month)), el('strong', {}, String(count))))),
+      el('p', { className: 'muted small' }, 'Activities per month. Compare with the Coros app to confirm nothing is missing.'));
+  }
+  return parts;
+}
+
+function syncCard(connected, firstStatus) {
+  const details = el('div', { className: 'stack' }, syncDetails(firstStatus));
+  const note = el('p', { className: 'error', role: 'alert', hidden: true });
+  const button = el('button', { className: 'button primary', type: 'button' }, 'Sync now');
+  const card = el('section', { className: 'card stack' }, el('h2', {}, 'Sync'));
+
+  const show = status => {
+    details.replaceChildren(...syncDetails(status));
+    button.disabled = status.syncing;
+    button.textContent = status.syncing ? 'Syncing…' : 'Sync now';
+  };
+
+  // Watches a running sync until it finishes, or until this screen is left.
+  let watching = false;
+  async function watch() {
+    if (watching) return;
+    watching = true;
+    try {
+      for (;;) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        if (!card.isConnected) return;
+        const status = await api('/api/sync-status');
+        show(status);
+        if (!status.syncing) return;
+      }
+    } catch (err) {
+      if (err instanceof SignedOut) return;
+      note.textContent = `Could not check on the sync: ${err.message}`;
+      note.hidden = false;
+      button.disabled = false;
+      button.textContent = 'Sync now';
+    } finally {
+      watching = false;
+    }
+  }
+
+  button.addEventListener('click', async () => {
+    note.hidden = true;
+    button.disabled = true;
+    button.textContent = 'Syncing…';
+    try {
+      await api('/api/sync', { method: 'POST' });
+    } catch (err) {
+      if (err instanceof SignedOut) return;
+      if (!/already running/.test(err.message)) {
+        note.textContent = err.message;
+        note.hidden = false;
+        button.disabled = false;
+        button.textContent = 'Sync now';
+        return;
+      }
+    }
+    watch();
+  });
+
+  card.append(
+    el('p', { className: 'muted' }, connected
+      ? 'Copies your Coros data here every hour. It only reads from Coros.'
+      : 'Connect Coros above to start syncing.'),
+    connected && button, note, details);
+  show(firstStatus);
+  if (firstStatus.syncing) watch();
+  return card;
+}
+
 export async function settings({ signOut, rerender }) {
-  const [setup, last] = await Promise.all([
+  const quiet = fallback => err => { if (err instanceof SignedOut) throw err; return fallback; };
+  const [setup, last, syncStatus] = await Promise.all([
     api('/api/setup'),
-    api('/api/coros/check').catch(err => { if (err instanceof SignedOut) throw err; return { check: null }; }),
+    api('/api/coros/check').catch(quiet({ check: null })),
+    api('/api/sync-status').catch(quiet(null)),
   ]);
 
   const setupCard = el('section', { className: 'card stack' },
@@ -114,5 +257,10 @@ export async function settings({ signOut, rerender }) {
   const signOutButton = el('button', { className: 'button', type: 'button' }, 'Sign out');
   signOutButton.addEventListener('click', signOut);
 
-  return [setupCard, corosCard(setup.coros, last.check, rerender), signOutButton];
+  return [
+    setupCard,
+    corosCard(setup.coros, last.check, rerender),
+    syncStatus && syncCard(setup.coros.state === 'connected', syncStatus),
+    signOutButton,
+  ].filter(Boolean);
 }
