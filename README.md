@@ -26,7 +26,8 @@ Settings screen that shows what is set up, and the Coros sign-in with a connecti
 2. Open the **SQL editor**, paste in the whole of [`supabase/schema.sql`](supabase/schema.sql)
    and run it. Run it again after any update that changes that file; it skips what already
    exists.
-3. From the project's API settings, note the **project URL** and the **secret key** (older
+3. From the project's API settings, note the **project URL** (`https://<project-ref>.supabase.co`)
+   and the **secret key** (older
    projects call it the `service_role` key). The secret key gives full access to the data, so
    it only ever goes into Render.
 
@@ -49,7 +50,7 @@ Settings screen that shows what is set up, and the Coros sign-in with a connecti
    |---|---|
    | `DASHBOARD_PASSWORD` | The password you will type to open the dashboard. Make it long. |
    | `SESSION_SECRET` | Any long random string. Render's **Generate** button works. |
-   | `SUPABASE_URL` | The project URL from Supabase |
+   | `SUPABASE_URL` | The project URL from Supabase. It looks like `https://abcdefgh.supabase.co`. Not the dashboard address in your browser's address bar. |
    | `SUPABASE_SERVICE_KEY` | The secret key from Supabase |
    | `APP_URL` | The service's public address, e.g. `https://your-app.onrender.com`, no trailing slash |
    | `TOKEN_KEY` | Any long random string. Encrypts the Coros sign-in before it is stored. Render's **Generate** button works. |

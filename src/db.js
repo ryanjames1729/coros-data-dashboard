@@ -14,12 +14,59 @@
 import { createClient } from '@supabase/supabase-js';
 
 export function createDb(env = process.env) {
-  const url = env.SUPABASE_URL;
-  const key = env.SUPABASE_SERVICE_KEY;
+  const url = (env.SUPABASE_URL || '').trim();
+  const key = (env.SUPABASE_SERVICE_KEY || '').trim();
   if (!url || !key) return createMemoryDb();
+
+  const problem = supabaseUrlProblem(url);
+  if (problem) return createUnavailableDb(problem);
+
   return createSupabaseDb(createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   }));
+}
+
+// Catches the common mix-up of pasting the Supabase dashboard address instead of the
+// project URL. Returns what to fix, or null if the address looks like a project URL.
+export function supabaseUrlProblem(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return 'SUPABASE_URL is not a web address. It should look like https://your-project-ref.supabase.co';
+  }
+  const dashboard = url.hostname === 'supabase.com' || url.hostname === 'app.supabase.com';
+  if (dashboard) {
+    const ref = url.pathname.match(/\/project\/([a-z0-9]+)/i);
+    return 'SUPABASE_URL is the Supabase dashboard address, not the project URL. Set it to '
+      + (ref ? `https://${ref[1]}.supabase.co` : 'https://your-project-ref.supabase.co (the ref is in the dashboard address after /project/)');
+  }
+  return null;
+}
+
+// Keeps a Supabase reply from flooding the logs or the screen. A web page in place of data
+// means the address is wrong.
+function describe(message = '') {
+  const text = String(message);
+  if (/<!doctype|<html|<body/i.test(text)) {
+    return 'Supabase sent back a web page instead of data. Check that SUPABASE_URL is the project URL '
+      + '(https://your-project-ref.supabase.co), not the dashboard address.';
+  }
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text;
+}
+
+// Storage that is configured wrongly: says why, and refuses to pretend to save anything.
+export function createUnavailableDb(message) {
+  const fail = async () => { throw new Error(message); };
+  return {
+    kind: 'unavailable',
+    async check() { return { state: 'error', message }; },
+    getSetting: fail,
+    setSetting: fail,
+    getConnection: fail,
+    updateConnection: fail,
+    saveRawResponse: fail,
+  };
 }
 
 export function createMemoryDb() {
@@ -61,7 +108,7 @@ export function createMemoryDb() {
 export function createSupabaseDb(client) {
   // Supabase reports failures in the reply instead of throwing; turn them into errors.
   const done = ({ data, error }, what) => {
-    if (error) throw new Error(`Supabase could not ${what}: ${error.message}`);
+    if (error) throw new Error(`Supabase could not ${what}: ${describe(error.message)}`);
     return data;
   };
 
@@ -80,11 +127,11 @@ export function createSupabaseDb(client) {
               message: `Connected, but the ${table} table is missing. Run supabase/schema.sql in the Supabase SQL editor.`,
             };
           }
-          return { state: 'error', message: `Supabase answered with an error: ${error.message}` };
+          return { state: 'error', message: `Supabase answered with an error: ${describe(error.message)}` };
         }
         return { state: 'connected', message: 'Connected.' };
       } catch (err) {
-        return { state: 'error', message: `Could not reach Supabase: ${err.message}` };
+        return { state: 'error', message: `Could not reach Supabase: ${describe(err.message)}` };
       }
     },
 
