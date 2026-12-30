@@ -1,6 +1,6 @@
 # Scope: Coros training dashboard
 
-Status: **draft, waiting for Ryan's approval** (Phase 1 gate)
+Status: **approved by Ryan** on 2026-12-30
 
 ## Problem
 

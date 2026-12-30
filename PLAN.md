@@ -1,0 +1,202 @@
+# Plan: Coros training dashboard
+
+Status: **draft, waiting for Ryan's approval** (Phase 2 gate). Scope is in [SCOPE.md](SCOPE.md).
+
+Eight milestones. Each one ends with something Ryan can check himself, and the build stops
+after each for his go-ahead.
+
+- [ ] M1 Skeleton, password, deployed
+- [ ] M2 Coros sign-in and connection check
+- [ ] M3 Sync and storage
+- [ ] M4 Home screen and consistency calendar
+- [ ] M5 Activity deep-dives
+- [ ] M6 Recovery trends
+- [ ] M7 Over-reaching status and email
+- [ ] M8 Hardening and handover, then the Phase 4 review
+
+## How it fits together
+
+```
+Coros (mcp.coros.com)
+   │  OAuth sign-in once; read-only tool calls, at most hourly
+   ▼
+Node + Express on Render ── Supabase (tokens, raw responses, tidy tables)
+   ▲            │
+   │            └── Gmail SMTP: email when the status gets worse
+GitHub Action (hourly): wakes Render and starts a sync
+   ▲
+Phone or desktop browser: password, then Home / Calendar / Activity / Recovery / Settings
+```
+
+**Stack.** Node 20 and Express, Supabase, the official MCP client library for the Coros
+connection, Chart.js served by the app itself (no CDN), Node's built-in test runner. The front
+end is plain HTML, CSS and JavaScript with no build step, like the Ticket Board, but split into
+one file per screen instead of a single large page.
+
+**Coros calls live in one place.** `src/coros/client.js` is the only file that talks to Coros.
+It keeps a fixed list of read-only tools and refuses anything else, saves every raw response,
+and spaces calls out. `src/coros/parsers.js` turns responses into rows. If Coros changes a
+tool, those two files are the fix.
+
+**What gets stored (Supabase, server-side access only).**
+
+| Table | Holds |
+|---|---|
+| `coros_connection` | Encrypted access and refresh tokens, client ID, expiry |
+| `raw_responses` | Every Coros response as received, for re-parsing after a format change |
+| `activities` | One row per workout: sport, start, duration, distance, climb, heart rate, load |
+| `activity_laps` | Lap data for a workout, fetched the first time it is opened |
+| `daily_health` | Per day: resting HR, sleep, HRV, stress, steps |
+| `training_load` | Per day: Coros short-term and long-term load and the ratio |
+| `status_history` | Each day's green / yellow / red, its reasons, and whether an email went out |
+| `settings`, `sync_state` | Weekly targets, alert address, backfill progress, last sync |
+
+**Sync budget.** An hourly sync is about 6 to 8 calls covering the last 3 days. The first
+backfill walks back 12 months in week-sized windows, about 30 calls per run, and resumes where
+it stopped. If a window comes back full, it is split in half and asked again, because Coros
+gives no "there is more" signal.
+
+## What Ryan sets up
+
+Secrets go straight into Render and GitHub, never into chat or the repository.
+
+| When | What |
+|---|---|
+| M1 | A Supabase project (run `supabase/schema.sql` in its SQL editor) and a Render web service on this repo. Render variables: `DASHBOARD_PASSWORD`, `SESSION_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `APP_URL` |
+| M2 | Render variable `TOKEN_KEY` (encrypts the Coros tokens). Then sign in to Coros from the app |
+| M3 | `CRON_SECRET` on Render and as a GitHub repository secret |
+| M7 | A Gmail app password. Render variables: `SMTP_USER`, `SMTP_PASS`, `ALERT_TO` |
+
+## Milestones
+
+### M1 Skeleton, password, deployed
+
+A locked app that runs on Render and opens on a phone, with empty screens and bottom
+navigation.
+
+- **Files (11):** `package.json`, `.gitignore`, `.env.example`, `server.js`, `src/auth.js`,
+  `src/db.js`, `supabase/schema.sql`, `public/index.html`, `public/app.css`, `public/app.js`,
+  `tests/auth.test.js`, plus `.github/workflows/tests.yml` and a setup section in `README.md`
+- **Verified by:** `npm test` (session cookie, wrong password, lockout after repeated wrong
+  attempts, every `/api` route refusing without a session). A browser run at phone width with
+  screenshots. Ryan: acceptance check 1 on the Render URL.
+- **Routing:** sonnet, medium effort, main thread
+
+### M2 Coros sign-in and connection check
+
+Prove the Coros connection before anything depends on it. Settings gets a **Connect Coros**
+button and a connection check that lists the tools Coros offers and one sample from each
+read-only tool.
+
+- **Files (8):** `src/coros/oauth.js`, `src/coros/client.js`, `src/crypto.js`,
+  `public/views/settings.js`, `tests/oauth.test.js`, `tests/client.test.js`; edits to
+  `server.js` and `supabase/schema.sql`
+- **Verified by:** tests against a stand-in Coros server (discovery, client registration,
+  sign-in with PKCE, token refresh that replaces both tokens, one refresh at a time, write
+  tools refused). Ryan: acceptance check 2 up to "marked as connected", then **Download sample
+  pack** and attach it to the chat so the parsers in M3 are built on real response shapes. The
+  pack is his own data and stays out of the repository.
+- **Routing:** sonnet, high effort, main thread. Switch to opus if the live sign-in fails twice.
+- **Needs:** this cloud session cannot reach `mcp.coros.com`. At the start of M2 I will ask to
+  allow that host so I can test the public parts of the connection from here.
+- **Stop point:** if Coros does not behave as its guides say, the build stops here and the
+  scope is revisited before more is built.
+
+### M3 Sync and storage
+
+Twelve months of activities, daily health, sleep, HRV and training load in Supabase, kept
+current every hour.
+
+- **Files (8):** `src/coros/parsers.js`, `src/sync.js`, `.github/workflows/sync.yml`,
+  `tests/parsers.test.js`, `tests/sync.test.js`, `tests/fixtures/` (made-up numbers in the
+  real shapes); edits to `server.js`, `supabase/schema.sql`, `public/views/settings.js`
+- **Verified by:** parser tests on the fixtures. Sync tests with a stand-in client: backfill
+  resumes after an interruption, a second sync adds no duplicates, a full window is split, the
+  call budget holds. Ryan: acceptance check 3, and the per-month activity counts on Settings
+  match the Coros app.
+- **Routing:** sonnet, medium effort, main thread
+
+### M4 Home screen and consistency calendar
+
+- **Files (8):** `src/metrics.js`, `config/sports.js`, `public/views/home.js`,
+  `public/views/calendar.js`, `public/charts.js`, `tests/metrics.test.js`; edits to `server.js`,
+  `public/app.css`, `public/views/settings.js` (weekly targets)
+- **Definitions to confirm:** an *active day* has at least one recorded activity. *Day streak*
+  is consecutive active days. *Weeks on target* is consecutive weeks that met the weekly
+  target, which starts at 5 active days and can be changed in Settings. Weeks run Monday to
+  Sunday.
+- **Verified by:** tests for streaks across month and year ends, two workouts in one day,
+  rest days, and the account time zone. Screenshots at phone and desktop widths. Ryan:
+  acceptance checks 4 and 8.
+- **Routing:** sonnet, medium effort, main thread
+
+### M5 Activity deep-dives
+
+- **Files (5):** `src/activity.js`, `public/views/activity.js`, `tests/activity.test.js`;
+  edits to `server.js`, `public/charts.js`
+- **Definitions to confirm:** *heart-rate drift* compares pace per heartbeat in the first and
+  second half of a session. *Similar workouts* are the same sport within 15% of the distance
+  (or of the duration, for sports without distance), from the last 12 months, newest five.
+- **Verified by:** tests for drift and for matching similar workouts. Screenshots. Ryan:
+  acceptance check 5.
+- **Routing:** sonnet, medium effort, main thread
+
+### M6 Recovery trends
+
+- **Files (4):** `public/views/recovery.js`, `tests/baseline.test.js`; edits to
+  `src/metrics.js`, `server.js`
+- **Definition to confirm:** the *normal range* for each signal is the average of the previous
+  60 days, plus or minus one standard deviation, skipping days with no reading.
+- **Verified by:** baseline tests, including missing nights and the first weeks of data.
+  Screenshots. Ryan: acceptance check 7.
+- **Routing:** sonnet, medium effort, main thread
+
+### M7 Over-reaching status and email
+
+- **Files (9):** `src/status.js`, `config/thresholds.js`, `src/mailer.js`,
+  `tests/status.test.js`, `tests/mailer.test.js`; edits to `src/sync.js`, `server.js`,
+  `supabase/schema.sql`, `public/views/home.js`, `public/views/settings.js`
+- **Starting rules.** Every number lives in `config/thresholds.js`.
+
+  | Signal | Yellow | Red |
+  |---|---|---|
+  | Load ratio (7-day vs 28-day, from Coros) | above 1.3 | above 1.5 |
+  | This week's training time vs the previous 4-week average, overall and per sport | 25% higher | 50% higher |
+  | HRV, 7-day average | below normal range | counts as a recovery flag |
+  | Resting HR, 7-day average | above normal range | counts as a recovery flag |
+  | Sleep | 3 of the last 5 nights under 6 hours | counts as a recovery flag |
+  | Days without a rest day | 10 or more | no |
+  | Climbing or bouldering | 3 days in a row | no |
+
+  Overall: **red** if any load signal is red, or a load signal is yellow with at least one
+  recovery flag, or all three recovery flags are up. **Yellow** if anything else is flagged.
+  Otherwise **green**. Email when the status gets worse, at most once a day.
+- **Verified by:** one test per row of the table and per combination rule. A replay of the
+  rules over Ryan's stored 12 months, showing which weeks would have been yellow or red, so he
+  can compare them with how those weeks felt and the thresholds can be adjusted once. Ryan:
+  acceptance check 6.
+- **Routing:** sonnet, medium effort, main thread
+
+### M8 Hardening and handover
+
+- **Files (about 6, edits only):** `README.md` (full setup and troubleshooting), `server.js`,
+  `src/coros/client.js`, `public/app.js`, `public/app.css`, tests
+- **Covers:** a **Reconnect Coros** prompt when the token lapses, a visible note on Home when
+  the last sync failed, empty states for sports with little data, and a final pass at phone
+  width.
+- **Verified by:** Ryan runs all eight acceptance checks. A browser run at phone and desktop
+  widths. A test with an expired token showing the reconnect prompt.
+- **Routing:** sonnet, medium effort, main thread
+- **Then Phase 4:** one reviewer on opus with fresh context, given SCOPE.md and the diff only.
+
+## Open decisions
+
+Each has a default the build will follow unless Ryan says otherwise.
+
+1. **Branch.** The repository was empty, so the working branch became its default branch.
+   Render deploys from it during the build. At handover, a `main` branch is created and made
+   the default. That step needs Ryan's go-ahead.
+2. **Definitions** of streaks, weekly target, similar workouts and normal range, as written
+   under M4 to M6.
+3. **Starting thresholds** in M7. They are a first guess, to be checked against his own year
+   in the replay.
