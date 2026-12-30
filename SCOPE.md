@@ -5,9 +5,9 @@ Status: **draft, waiting for Ryan's approval** (Phase 1 gate)
 ## Problem
 
 The Coros app records good data but does not show training consistency on a calendar, make
-individual workouts easy to compare, or warn when load is building toward an overuse injury.
-This app pulls Ryan's own Coros data into a private, phone-first dashboard that does those
-three things.
+individual workouts easy to compare, show how the body is responding to training, or warn
+when load is building toward an overuse injury. This app pulls Ryan's own Coros data into a
+private, phone-first dashboard that does those four things.
 
 ## Who uses it
 
@@ -20,6 +20,8 @@ Every sport counts toward consistency and total load. Running and cycling get th
 because Coros records the most for them.
 
 ## v1 must-haves
+
+Six, one over the usual cap of five, at Ryan's request.
 
 1. **Coros connection and sync.** Sign in to Coros once from the app (official OAuth, no
    partner application). The app then syncs new data about once an hour, has a "Sync now"
@@ -35,14 +37,15 @@ because Coros records the most for them.
    vs long-term load, week-over-week ramp, and HRV, resting heart rate and sleep against
    Ryan's own baseline. The reasons are spelled out in plain words. An email goes out through
    Gmail when the status gets worse.
-5. **Phone-first home screen behind a password.** Today's status, this week against target,
+5. **Recovery trends.** HRV, resting heart rate, sleep and stress charted over time against
+   training load, each with Ryan's own normal range marked, so it is clear how the body
+   responds to hard weeks and easy ones.
+6. **Phone-first home screen behind a password.** Today's status, this week against target,
    the latest workout, and a breakdown by sport. Works one-handed on a phone and also on a
    desktop.
 
 ## Not in v1
 
-- Recovery trend pages (HRV, sleep and stress charted on their own). The alert uses these
-  signals in v1; the charts come later.
 - Full history older than 12 months (needs the bulk export from Coros Training Hub).
 - Second-by-second charts and route maps from FIT files.
 - Writing to Coros: training plans, workouts, weight entries.
@@ -77,7 +80,9 @@ Ryan can run each of these himself on the deployed app.
    rate chart and the comparison with similar past runs both show.
 6. The home screen shows a green, yellow or red status with its reasons. **Send test email**
    delivers an email, and a status that gets worse sends one on its own.
-7. On a phone-width screen there is no sideways scrolling and every screen is reachable with
+7. The recovery page charts HRV, resting heart rate, sleep and stress for the last 12 months
+   with training load alongside. Last night's sleep and HRV match the Coros app.
+8. On a phone-width screen there is no sideways scrolling and every screen is reachable with
    one thumb.
 
 ## Open risks
@@ -86,7 +91,9 @@ Ryan can run each of these himself on the deployed app.
   may change the tools and that some return text, not structured data. All Coros calls will
   sit in one module that keeps the raw responses, so a change means fixing one place.
 - **No "give me everything" call.** Activity queries have no paging or totals, so the backfill
-  walks through the year in small date windows. Anything older needs the bulk export.
+  walks through the year in small date windows, and HRV and stress come at most a week per
+  request. The first backfill may take a few hours to stay within COROS's limits. Anything
+  older than 12 months needs the bulk export.
 - **Raw workout files are capped at 50 a day.** v1 deep-dives use lap data, which is not
   capped, and leave second-by-second data for later.
 - **The login token changes on every refresh.** Only the server refreshes it, one request at a
@@ -104,6 +111,7 @@ Ryan can run each of these himself on the deployed app.
 
 ## Size
 
-**M: several sessions.** There are five separate pieces (sign-in and sync, storage, calendar,
-deep-dives, alert rules and email) and a deployment, likely 20 to 25 files. None is hard on
+**M: several sessions, at the upper end.** There are six separate pieces (sign-in and sync,
+storage, calendar, deep-dives, recovery trends, alert rules and email) and a deployment,
+likely 25 to 30 files. None is hard on
 its own, but the Coros connection is new and unproven, so it gets its own milestone first.
