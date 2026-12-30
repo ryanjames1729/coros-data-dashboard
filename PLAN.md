@@ -8,7 +8,7 @@ after each for his go-ahead.
 - [x] M1 Skeleton, password, deployed (live on Render)
 - [x] M2 Coros sign-in and connection check (live sign-in confirmed by Ryan on 2026-12-30; sample pack received, 16 of 16 samples worked)
 - [x] M3 Sync and storage (built and tested against a stand-in; first live sync still to be confirmed by Ryan)
-- [ ] M4 Home screen and consistency calendar
+- [x] M4 Home screen and consistency calendar (built and tested with made-up data; Ryan to check against the Coros app)
 - [ ] M5 Activity deep-dives
 - [ ] M6 Recovery trends
 - [ ] M7 Over-reaching status and email
@@ -151,11 +151,23 @@ current every hour.
   rest days, and the account time zone. Screenshots at phone and desktop widths. Ryan:
   acceptance checks 4 and 8.
 - **Routing:** sonnet, medium effort, main thread
+- **As built (2026-12-30):** 5 new code files, `LATER.md`, and 8 edited, against 9 planned.
+  - `public/charts.js` was not needed yet: the calendar and the by-sport bars are plain HTML
+    and CSS. It moves to M5, where the lap charts need it.
+  - The definitions above are built as written. Two additions: today does not break the day
+    streak until it is over, and the week in progress never counts against weeks on target.
+  - "Today" comes from the viewer's device, checked against the server's clock, so the account
+    time zone never has to be stored.
+  - The five sport colours are a custom set. No five of a standard chart palette could be told
+    apart, pair by pair, by colour-blind readers, so the set was searched for and checked.
+  - Home leaves the over-reaching status for M7.
+  - Distances follow the device's region (miles in the US). A setting for it is in
+    [LATER.md](LATER.md).
 
 ### M5 Activity deep-dives
 
-- **Files (5):** `src/activity.js`, `public/views/activity.js`, `tests/activity.test.js`;
-  edits to `server.js`, `public/charts.js`
+- **Files (5):** `src/activity.js`, `public/views/activity.js`, `public/charts.js` (moved here
+  from M4), `tests/activity.test.js`; edits to `server.js`
 - **Definitions to confirm:** *heart-rate drift* compares pace per heartbeat in the first and
   second half of a session. *Similar workouts* are the same sport within 15% of the distance
   (or of the duration, for sports without distance), from the last 12 months, newest five.

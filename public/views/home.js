@@ -1,0 +1,112 @@
+// Home: this week against the target, streaks, the latest workout, and totals by sport.
+
+import {
+  api, el, formatDate, formatDay, formatDuration, formatDistance, localToday, plural, activityFacts,
+} from '../api.js';
+
+const swatch = sport => el('span', { className: `swatch sport-${sport}`, ariaHidden: 'true' });
+
+function weekCard(week, target) {
+  const letters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  const pips = el('ol', { className: 'week-pips' }, week.days.map((day, index) => {
+    const state = day.active ? 'active' : (day.ahead ? 'ahead' : 'rest');
+    const label = `${formatDay(day.day, { weekday: 'long' })}: ${day.active ? 'active' : (day.ahead ? 'still to come' : 'no activity')}`;
+    return el('li', { className: `pip ${state}${day.isToday ? ' today' : ''}`, title: label, ariaLabel: label },
+      el('span', { className: 'pip-mark' }, day.active ? '✓' : ''),
+      el('span', { className: 'pip-letter' }, letters[index]));
+  }));
+
+  let outlook;
+  if (week.met) outlook = el('p', { className: 'good' }, '✓ Target met this week.');
+  else if (week.reachable) outlook = el('p', {}, `${week.stillNeeded} more active ${week.stillNeeded === 1 ? 'day' : 'days'} to reach your target.`);
+  else outlook = el('p', { className: 'muted' }, `This week's target is out of reach: ${week.stillNeeded} more days needed.`);
+
+  const totals = [
+    plural(week.sessions, 'session'), formatDuration(week.durationS), formatDistance(week.distanceM),
+  ].filter(Boolean).join(' · ');
+
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'This week'),
+    el('p', { className: 'hero' },
+      el('strong', {}, String(week.activeDays)),
+      el('span', {}, ` of ${target} active days`)),
+    pips, outlook,
+    week.sessions > 0 && el('p', { className: 'muted small' }, totals));
+}
+
+function tile(label, value, unit, detail) {
+  return el('section', { className: 'card tile' },
+    el('h2', {}, label),
+    el('p', { className: 'tile-value' }, el('strong', {}, String(value)), el('span', {}, ` ${unit}`)),
+    el('p', { className: 'muted small' }, detail));
+}
+
+function streakTiles(home) {
+  const { streak, weeksOnTarget } = home;
+  let dayDetail;
+  if (streak.current > 0 && !streak.activeToday) dayDetail = 'Nothing yet today. An activity today keeps it going.';
+  else if (streak.longest > streak.current) dayDetail = `Longest: ${plural(streak.longest, 'day')}, ending ${formatDay(streak.longestEnd, { month: 'short', day: 'numeric' })}.`;
+  else if (streak.current > 0) dayDetail = 'Your longest in the stored history.';
+  else dayDetail = streak.longest > 0 ? `Longest: ${plural(streak.longest, 'day')}.` : 'No active days yet.';
+
+  const weekDetail = weeksOnTarget.longest > weeksOnTarget.current
+    ? `Longest: ${plural(weeksOnTarget.longest, 'week')}.`
+    : (weeksOnTarget.current > 0 ? 'Your longest in the stored history.' : `Target: ${home.target} active days a week.`);
+
+  return el('div', { className: 'tiles' },
+    tile('Day streak', streak.current, streak.current === 1 ? 'day' : 'days', dayDetail),
+    tile('Weeks on target', weeksOnTarget.current, weeksOnTarget.current === 1 ? 'week' : 'weeks', weekDetail));
+}
+
+function latestCard(latest, today) {
+  const when = latest.day === today ? 'Today' : formatDay(latest.day);
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Latest workout'),
+    el('div', { className: 'activity' },
+      swatch(latest.sport),
+      el('div', {},
+        el('strong', {}, latest.title),
+        el('span', { className: 'muted' }, `${when} · ${activityFacts(latest)}`))));
+}
+
+function sportCard(recent) {
+  const longest = Math.max(...recent.bySport.map(group => group.durationS), 1);
+  const rows = recent.bySport.map(group => el('li', {},
+    el('div', { className: 'meter-head' },
+      el('span', { className: 'meter-name' }, swatch(group.key), group.name),
+      el('span', { className: 'meter-figure' },
+        [plural(group.sessions, 'session'), formatDuration(group.durationS), formatDistance(group.distanceM)].filter(Boolean).join(' · '))),
+    el('div', { className: 'meter-track' },
+      el('div', { className: `meter-fill sport-${group.key}`, style: `width: ${Math.max(2, (group.durationS / longest) * 100)}%` }))));
+
+  return el('section', { className: 'card stack' },
+    el('h2', {}, `Last ${recent.days / 7} weeks by sport`),
+    recent.bySport.length > 0
+      ? el('ul', { className: 'meters' }, rows)
+      : el('p', { className: 'muted' }, 'No activities in the last 4 weeks.'),
+    recent.bySport.length > 0 && el('p', { className: 'muted small' },
+      `Bars compare time. In total: ${plural(recent.sessions, 'session')}, ${formatDuration(recent.durationS)}.`));
+}
+
+export async function home() {
+  const data = await api(`/api/home?today=${localToday()}`);
+
+  if (!data.hasData) {
+    return [el('section', { className: 'card stack' },
+      el('h2', {}, 'No activities yet'),
+      el('p', { className: 'muted' }, data.lastOkAt
+        ? 'The sync has run but found no activities in the last 12 months.'
+        : 'Connect Coros and run the first sync to fill this screen.'),
+      el('a', { className: 'button primary', href: '#/settings' }, 'Open Settings'))];
+  }
+
+  return [
+    weekCard(data.week, data.target),
+    streakTiles(data),
+    latestCard(data.latest, data.today),
+    sportCard(data.recent),
+    el('p', { className: 'muted small footnote' },
+      (data.lastOkAt ? `Updated ${formatDate(data.lastOkAt)}.` : 'Not synced yet.')
+      + (data.historyLoading ? ' Older history is still loading, so streaks and totals may grow.' : '')),
+  ];
+}

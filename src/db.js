@@ -16,6 +16,7 @@
 //   removeActivitiesMissing(start, end, keepIds)   drop activities Coros no longer lists
 //   activitiesNeedingSummary(n)  newest activities whose summary has not been fetched
 //   saveActivitySummary(id, patch) / noteSummaryFailure(id)
+//   listActivities({ from })     stored activities from that day on, oldest first
 //   upsertDaily(rows)            add or refresh per-day values; only the given columns change
 //   stats()                      counts for the Settings screen
 //
@@ -82,6 +83,7 @@ export function createUnavailableDb(message) {
     activitiesNeedingSummary: fail,
     saveActivitySummary: fail,
     noteSummaryFailure: fail,
+    listActivities: fail,
     upsertDaily: fail,
     stats: fail,
   };
@@ -164,6 +166,11 @@ export function createMemoryDb() {
       if (row) row.summary_tries += 1;
     },
 
+    async listActivities({ from = '0000-00-00' } = {}) {
+      return [...activities.values()].filter(row => row.local_date >= from)
+        .sort((a, b) => -newestFirst(a, b)).map(row => ({ ...row }));
+    },
+
     async upsertDaily(rows) {
       for (const row of rows) daily.set(row.day, { ...daily.get(row.day), ...row });
     },
@@ -226,6 +233,18 @@ export function createSupabaseDb(client) {
   const done = ({ data, error }, what) => {
     if (error) throw new Error(`Supabase could not ${what}: ${describe(error.message)}`);
     return data;
+  };
+
+  // Supabase returns at most 1,000 rows per request, so longer lists are read in pages.
+  const everyRow = async (table, columns, orderBy, narrow = query => query) => {
+    const rows = [];
+    for (let from = 0; ; from += 1000) {
+      let query = narrow(client.from(table).select(columns));
+      for (const column of orderBy) query = query.order(column);
+      const page = done(await query.range(from, from + 999), `read ${table}`);
+      rows.push(...page);
+      if (page.length < 1000) return rows;
+    }
   };
 
   return {
@@ -329,19 +348,16 @@ export function createSupabaseDb(client) {
       }
     },
 
+    async listActivities({ from = '0001-01-01' } = {}) {
+      return everyRow('activities',
+        'label_id, sport_type, sport_name, local_date, start_ts, duration_s, distance_m, avg_hr, calories, location, '
+        + 'training_load, elev_gain_m',
+        ['local_date', 'start_ts', 'label_id'], query => query.gte('local_date', from));
+    },
+
     async stats() {
-      // Supabase returns at most 1,000 rows per request, so read in pages.
-      const all = async (table, columns, order) => {
-        const rows = [];
-        for (let from = 0; ; from += 1000) {
-          const page = done(await client.from(table).select(columns).order(order).range(from, from + 999),
-            `read ${table}`);
-          rows.push(...page);
-          if (page.length < 1000) return rows;
-        }
-      };
-      const activityRows = await all('activities', 'label_id, local_date, summary_at', 'label_id');
-      const days = await all('daily_metrics', 'day', 'day');
+      const activityRows = await everyRow('activities', 'label_id, local_date, summary_at', ['label_id']);
+      const days = await everyRow('daily_metrics', 'day', ['day']);
       return summarizeStats(activityRows, days.map(row => row.day));
     },
   };

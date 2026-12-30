@@ -2,6 +2,8 @@
 // Screens that are not built yet say so plainly.
 
 import { api, el, SignedOut } from './api.js';
+import { home } from './views/home.js';
+import { calendar } from './views/calendar.js';
 import { settings } from './views/settings.js';
 
 const $ = selector => document.querySelector(selector);
@@ -57,8 +59,8 @@ async function signOut() {
 }
 
 const screens = {
-  home:     { title: 'Home',     render: notBuilt('The home screen', 'M4') },
-  calendar: { title: 'Calendar', render: notBuilt('The consistency calendar', 'M4') },
+  home:     { title: 'Home',     render: home },
+  calendar: { title: 'Calendar', render: calendar },
   recovery: { title: 'Recovery', render: notBuilt('The recovery trends screen', 'M6') },
   settings: { title: 'Settings', render: () => settings({ signOut, rerender: route }) },
 };

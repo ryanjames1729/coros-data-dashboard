@@ -6,8 +6,9 @@ injury.
 
 It is being built in milestones. [SCOPE.md](SCOPE.md) says what v1 includes and
 [PLAN.md](PLAN.md) tracks progress. So far the app has password sign-in, the four tabs, a
-Settings screen that shows what is set up, the Coros sign-in with a connection check, and the
-hourly sync that copies twelve months of Coros data into Supabase.
+Settings screen that shows what is set up, the Coros sign-in with a connection check, the
+hourly sync that copies twelve months of Coros data into Supabase, and the Home and Calendar
+screens.
 
 > This repository is public. Training data, tokens and passwords never go in it. They live in
 > Supabase and in Render's environment settings.
@@ -125,6 +126,34 @@ How the sync behaves:
   whether the run worked: no dates, counts or details.
 - **Old responses.** Every Coros response is kept as received for two weeks so it can be read
   again after a format change. Responses from the one-off history load are kept for good.
+
+## Home and calendar
+
+- **Home** shows this week against the weekly target, the day streak, weeks on target, the
+  latest workout, and the last four weeks by sport.
+- **Calendar** has a month view and a twelve-month view, coloured by sport. Tap a day to list
+  its activities, tap a sport to show only that sport, and read each week's result in the last
+  column of the month view.
+
+How the numbers are worked out ([`src/metrics.js`](src/metrics.js)):
+
+- An **active day** has at least one activity, of any sport and any length.
+- A **day streak** is consecutive active days. Today does not break it until the day is over.
+- **Weeks** run Monday to Sunday. A week is **on target** when its active days reach the weekly
+  target (5 to start with; change it under **Settings → Weekly target**). The week in progress
+  counts once it reaches the target and never counts against you.
+- "Longest" means the longest in the stored history, which starts twelve months before the
+  first sync.
+- "Today" is the date on the device you are looking at, so a late-evening workout lands on the
+  right day wherever the server is.
+- Distances show in miles or kilometres according to the device's region setting.
+
+**Sports** are sorted into five groups in [`config/sports.js`](config/sports.js) by Coros's
+sport codes. Move a code to change its group; anything unlisted goes to "Strength & other".
+The five sport colours are in [`public/app.css`](public/app.css) (`--sport-…`, once for light
+and once for dark). They were chosen as a set that any two can be told apart with the common
+forms of colour blindness and that stands out from the card background, so change them as a
+set, not one at a time.
 
 ## Running it locally
 

@@ -208,6 +208,18 @@ for (const [kind, make] of [['memory', () => createMemoryDb()], ['Supabase', () 
     }
   });
 
+  test(`${kind}: activities are listed oldest first, from a given day on`, async () => {
+    const db = make();
+    await db.upsertActivities([
+      activity('13', '2030-03-05', { start_ts: 20 }), activity('11', '2030-03-01'),
+      activity('12', '2030-03-05', { start_ts: 10 }), activity('14', '2030-02-20'),
+    ]);
+    assert.deepEqual((await db.listActivities()).map(row => row.label_id), ['14', '11', '12', '13']);
+    assert.deepEqual((await db.listActivities({ from: '2030-03-01' })).map(row => row.label_id), ['11', '12', '13']);
+    const [first] = await db.listActivities();
+    assert.deepEqual([first.local_date, first.sport_type, first.duration_s], ['2030-02-20', 100, 1800]);
+  });
+
   test(`${kind}: counts for Settings are grouped by month, newest first`, async () => {
     const db = make();
     await db.upsertActivities([

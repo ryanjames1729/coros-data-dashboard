@@ -98,6 +98,47 @@ function corosCard(coros, lastCheck, rerender) {
   return card;
 }
 
+// ── Weekly target ────────────────────────────────────────────────────────────
+
+function targetCard(days) {
+  const value = el('strong', { className: 'stepper-value', ariaLive: 'polite' }, String(days));
+  const note = el('p', { className: 'error', role: 'alert', hidden: true });
+  const less = el('button', { className: 'button nav', type: 'button', ariaLabel: 'One day fewer' }, '−');
+  const more = el('button', { className: 'button nav', type: 'button', ariaLabel: 'One day more' }, '+');
+  let current = days;
+
+  const show = () => {
+    value.textContent = String(current);
+    less.disabled = current <= 1;
+    more.disabled = current >= 7;
+  };
+  const change = async step => {
+    note.hidden = true;
+    less.disabled = true;
+    more.disabled = true;
+    try {
+      current = (await api('/api/weekly-target', { method: 'PUT', body: { days: current + step } })).days;
+    } catch (err) {
+      if (err instanceof SignedOut) return;
+      note.textContent = err.message;
+      note.hidden = false;
+    }
+    show();
+  };
+  less.addEventListener('click', () => change(-1));
+  more.addEventListener('click', () => change(1));
+  show();
+
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Weekly target'),
+    el('div', { className: 'stepper' }, less,
+      el('p', {}, value, el('span', { className: 'muted' }, ' active days a week')), more),
+    note,
+    el('p', { className: 'muted small' },
+      'A day is active when it has at least one activity. Weeks run Monday to Sunday. '
+      + 'A change applies to past weeks as well.'));
+}
+
 // ── Sync ─────────────────────────────────────────────────────────────────────
 
 const monthName = month => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 1))
@@ -241,10 +282,11 @@ function syncCard(connected, firstStatus) {
 
 export async function settings({ signOut, rerender }) {
   const quiet = fallback => err => { if (err instanceof SignedOut) throw err; return fallback; };
-  const [setup, last, syncStatus] = await Promise.all([
+  const [setup, last, syncStatus, target] = await Promise.all([
     api('/api/setup'),
     api('/api/coros/check').catch(quiet({ check: null })),
     api('/api/sync-status').catch(quiet(null)),
+    api('/api/weekly-target').catch(quiet(null)),
   ]);
 
   const setupCard = el('section', { className: 'card stack' },
@@ -261,6 +303,7 @@ export async function settings({ signOut, rerender }) {
     setupCard,
     corosCard(setup.coros, last.check, rerender),
     syncStatus && syncCard(setup.coros.state === 'connected', syncStatus),
+    target && targetCard(target.days),
     signOutButton,
   ].filter(Boolean);
 }

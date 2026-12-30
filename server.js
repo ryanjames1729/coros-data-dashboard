@@ -13,6 +13,11 @@
 //   GET  /api/coros/check        → the last check's summary
 //   GET  /api/coros/sample-pack  → the last check's full responses, as a download
 //
+//   GET  /api/home             → this week, streaks, latest workout, totals by sport
+//   GET  /api/calendar         → every stored day's activities, weekly results, streaks
+//   GET  /api/weekly-target    → the weekly target in active days
+//   PUT  /api/weekly-target    → changes it (1 to 7)
+//
 //   POST /api/sync          → starts a sync in the background (202), or 409 if one is running
 //   GET  /api/sync-status   → whether a sync is running, how the last one went, and counts
 //
@@ -28,7 +33,10 @@ import { createVault } from './src/crypto.js';
 import { createCorosAuth, DEFAULT_MCP_URL, CALLBACK_PATH } from './src/coros/oauth.js';
 import { createCorosClient } from './src/coros/client.js';
 import { runConnectionCheck, summarize, CHECK_SETTING } from './src/coros/check.js';
-import { createSync } from './src/sync.js';
+import { createSync, loadState } from './src/sync.js';
+import {
+  buildHome, buildCalendar, resolveToday, clampTarget, addDays, DEFAULT_WEEKLY_TARGET,
+} from './src/metrics.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIN_HOURLY_GAP_MS = 55 * 60_000;
@@ -147,6 +155,52 @@ export function createApp({
       database: await db.check(),
       coros: await corosAuth.status(),
     });
+  });
+
+  // ── Home and calendar ──────────────────────────────────────────────────────
+
+  const TARGET_SETTING = 'weekly_target';
+  const weeklyTarget = async () => clampTarget(await db.getSetting(TARGET_SETTING)) || DEFAULT_WEEKLY_TARGET;
+
+  // The viewer's device says what day it is for them (?today=YYYY-MM-DD); see resolveToday.
+  async function viewContext(req) {
+    const state = await loadState(db);
+    const today = resolveToday(typeof req.query.today === 'string' ? req.query.today : null, state.lastOkDay, now());
+    return { today, target: await weeklyTarget(), lastOkAt: state.lastOkAt, historyLoading: state.todo.length > 0 };
+  }
+
+  app.get('/api/home', async (req, res, next) => {
+    try {
+      const { today, target, lastOkAt, historyLoading } = await viewContext(req);
+      // Enough history for the longest streak the stored year can hold.
+      const rows = await db.listActivities({ from: addDays(today, -400) });
+      res.json({ ok: true, ...buildHome(rows, { today, target }), lastOkAt, historyLoading });
+    } catch (err) { next(err); }
+  });
+
+  app.get('/api/calendar', async (req, res, next) => {
+    try {
+      const { today, target, lastOkAt, historyLoading } = await viewContext(req);
+      const rows = await db.listActivities();
+      res.json({ ok: true, ...buildCalendar(rows, { today, target }), lastOkAt, historyLoading });
+    } catch (err) { next(err); }
+  });
+
+  app.get('/api/weekly-target', async (req, res, next) => {
+    try {
+      res.json({ ok: true, days: await weeklyTarget() });
+    } catch (err) { next(err); }
+  });
+
+  app.put('/api/weekly-target', async (req, res, next) => {
+    try {
+      const days = clampTarget(req.body && req.body.days);
+      if (days === null) {
+        return res.status(400).json({ ok: false, code: 'bad_target', error: 'The weekly target is a number of days from 1 to 7.' });
+      }
+      await db.setSetting(TARGET_SETTING, days);
+      res.json({ ok: true, days });
+    } catch (err) { next(err); }
   });
 
   // ── Coros ──────────────────────────────────────────────────────────────────
