@@ -207,8 +207,14 @@ with the next hourly run, at 17 minutes past the hour. To send it straight away,
 by hand: **Actions → Hourly Coros sync → Run workflow**. Settings then shows when the last
 email was sent.
 
+If the job fails at the email step, its log names the step that failed and the mail server's
+reply code. `sign in` with `535` means Gmail refused the address and password: the password
+must be an app password made for that same address, and a school or work Google account only
+accepts one if its administrator allows app passwords. Spaces and line breaks pasted in with a
+secret are ignored. A dropped connection is retried, on Gmail's other port as well.
+
 The job's log is public, so nothing about an email is printed there: not its text, and not
-whether there was one. The dashboard hands emails only to a caller with `CRON_SECRET`.
+whether there was one. A failure shows the reply code only, never the server's words. The dashboard hands emails only to a caller with `CRON_SECRET`.
 
 ## Recovery
 

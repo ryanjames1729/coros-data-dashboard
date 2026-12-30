@@ -271,6 +271,10 @@ current every hour.
     emailed the next day if it still holds.
   - The replay is a screen (**How the last 12 months look** on the Home card) instead of a
     one-off report, so it can be looked at again after a threshold changes.
+  - After Ryan's first run on GitHub failed with only "disconnected": the email script now
+    signs in with one method so a refusal shows as itself, retries a dropped connection,
+    tries Gmail's second port, ignores pasted spaces and line breaks, and prints the step and
+    reply code.
   - Checked with made-up data in a phone-sized browser, and the email script end to end
     against a local mail server. Not yet run against Gmail or on GitHub: that is Ryan's check.
 
