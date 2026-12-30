@@ -5,8 +5,8 @@ Status: **approved by Ryan** on 2026-12-30. Scope is in [SCOPE.md](SCOPE.md).
 Eight milestones. Each one ends with something Ryan can check himself, and the build stops
 after each for his go-ahead.
 
-- [x] M1 Skeleton, password, deployed (built and tested; Ryan's check on Render still to do)
-- [x] M2 Coros sign-in and connection check (built and tested; Ryan's live sign-in still to do)
+- [x] M1 Skeleton, password, deployed (live on Render)
+- [x] M2 Coros sign-in and connection check (live sign-in confirmed by Ryan on 2026-12-30; sample pack still to come)
 - [ ] M3 Sync and storage
 - [ ] M4 Home screen and consistency calendar
 - [ ] M5 Activity deep-dives
