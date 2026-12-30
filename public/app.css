@@ -80,7 +80,9 @@ h2 { font-size: 1.05rem; font-weight: 650; }
   cursor: pointer;
 }
 .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.button.quiet { border-color: transparent; background: transparent; color: var(--muted); }
 .button:disabled { opacity: 0.6; cursor: default; }
+a.button { display: grid; place-items: center; text-decoration: none; }
 
 input[type='password'] {
   width: 100%;
@@ -176,7 +178,9 @@ input[type='password'] {
 .dot.good { background: var(--good); }
 .dot.warn { background: var(--warn); }
 .dot.bad { background: var(--bad); }
-.checklist strong { display: block; }
+.checklist strong { display: block; overflow-wrap: anywhere; }
+.checklist.compact { gap: 10px; font-size: 0.92rem; }
+.small { font-size: 0.85rem; }
 
 @media (min-width: 768px) {
   .app {

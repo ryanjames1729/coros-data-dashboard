@@ -5,8 +5,8 @@ deep-dives, recovery trends, and a warning when training load is building toward
 injury.
 
 It is being built in milestones. [SCOPE.md](SCOPE.md) says what v1 includes and
-[PLAN.md](PLAN.md) tracks progress. So far the app is a locked shell: password sign-in, the
-four tabs, and a Settings screen that shows what is set up.
+[PLAN.md](PLAN.md) tracks progress. So far the app has password sign-in, the four tabs, a
+Settings screen that shows what is set up, and the Coros sign-in with a connection check.
 
 > This repository is public. Training data, tokens and passwords never go in it. They live in
 > Supabase and in Render's environment settings.
@@ -52,6 +52,7 @@ four tabs, and a Settings screen that shows what is set up.
    | `SUPABASE_URL` | The project URL from Supabase |
    | `SUPABASE_SERVICE_KEY` | The secret key from Supabase |
    | `APP_URL` | The service's public address, e.g. `https://your-app.onrender.com`, no trailing slash |
+   | `TOKEN_KEY` | Any long random string. Encrypts the Coros sign-in before it is stored. Render's **Generate** button works. |
 
 4. Deploy, then open the address on your phone.
 
@@ -63,6 +64,29 @@ four tabs, and a Settings screen that shows what is set up.
 
 Changing `DASHBOARD_PASSWORD` or `SESSION_SECRET` signs every device out. Eight wrong passwords
 from one address lock sign-in from that address for 15 minutes.
+
+### 4. Connect Coros
+
+1. In **Settings**, tap **Connect Coros** and sign in on Coros's own page.
+2. Back in Settings, the Coros row turns green. Tap **Run connection check**. It lists the
+   tools Coros offers and takes one small sample from each one this app reads.
+3. **Download sample pack** saves the full responses from that check. They include your own
+   health data, so keep the file private.
+
+What the connection can and cannot do:
+
+- **Read-only.** Coros's sign-in grants write access as well; it has no read-only option. The
+  app keeps a fixed list of read-only tools in
+  [`src/coros/client.js`](src/coros/client.js) and refuses to call anything else.
+- **Encrypted at rest.** The Coros tokens are stored in Supabase encrypted with `TOKEN_KEY`.
+  Changing `TOKEN_KEY` makes the stored sign-in unreadable, so you would connect again.
+- **Long-lived.** The app renews the sign-in by itself. If Coros ever stops accepting it,
+  Settings asks you to connect again.
+- **Disconnect** revokes the sign-in at Coros and deletes the stored tokens. Synced data stays.
+
+The app finds your regional Coros server by itself (for US accounts, `mcpus.coros.com`). If
+calls fail because your account lives in another region, set `COROS_MCP_URL` on Render to
+that region's address, for example `https://mcpeu.coros.com/mcp`, and connect again.
 
 ## Running it locally
 

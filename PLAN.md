@@ -6,7 +6,7 @@ Eight milestones. Each one ends with something Ryan can check himself, and the b
 after each for his go-ahead.
 
 - [x] M1 Skeleton, password, deployed (built and tested; Ryan's check on Render still to do)
-- [ ] M2 Coros sign-in and connection check
+- [x] M2 Coros sign-in and connection check (built and tested; Ryan's live sign-in still to do)
 - [ ] M3 Sync and storage
 - [ ] M4 Home screen and consistency calendar
 - [ ] M5 Activity deep-dives
@@ -89,17 +89,21 @@ Prove the Coros connection before anything depends on it. Settings gets a **Conn
 button and a connection check that lists the tools Coros offers and one sample from each
 read-only tool.
 
-- **Files (8):** `src/coros/oauth.js`, `src/coros/client.js`, `src/crypto.js`,
-  `public/views/settings.js`, `tests/oauth.test.js`, `tests/client.test.js`; edits to
-  `server.js` and `supabase/schema.sql`
+- **Files (10 new):** `src/coros/oauth.js`, `src/coros/client.js`, `src/coros/check.js`,
+  `src/crypto.js`, `public/api.js`, `public/views/settings.js`, `tests/oauth.test.js`,
+  `tests/client.test.js`, `tests/helpers/fake-coros.js`; edits to `server.js`, `src/db.js`,
+  `supabase/schema.sql`, `public/app.js`, `public/app.css`, `README.md`, `.env.example`
 - **Verified by:** tests against a stand-in Coros server (discovery, client registration,
   sign-in with PKCE, token refresh that replaces both tokens, one refresh at a time, write
   tools refused). Ryan: acceptance check 2 up to "marked as connected", then **Download sample
   pack** and attach it to the chat so the parsers in M3 are built on real response shapes. The
   pack is his own data and stays out of the repository.
 - **Routing:** sonnet, high effort, main thread. Switch to opus if the live sign-in fails twice.
-- **Needs:** this cloud session cannot reach `mcp.coros.com`. At the start of M2 I will ask to
-  allow that host so I can test the public parts of the connection from here.
+- **Checked against the real service on 2026-12-30:** `mcp.coros.com` and `mcpus.coros.com`
+  are allowed for this cloud session. Discovery of the sign-in settings and app registration
+  both work with the official client library. `mcp.coros.com` hands a US caller on to
+  `mcpus.coros.com`, which the app then uses. The sign-in itself and the data calls need
+  Ryan's account, so they are tested against a stand-in server until he connects.
 - **Stop point:** if Coros does not behave as its guides say, the build stops here and the
   scope is revisited before more is built.
 

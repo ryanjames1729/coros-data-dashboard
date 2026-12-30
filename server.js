@@ -6,17 +6,35 @@
 //   GET  /api/me        → 200 when signed in
 //   GET  /api/setup     → what is configured so far (database, Coros)
 //
-// Every /api route except login and logout needs a signed session cookie.
+//   GET  /auth/coros/start       → sends the browser to Coros to sign in
+//   GET  /auth/coros/callback    → Coros sends the browser back here with a sign-in code
+//   POST /api/coros/disconnect   → revokes and deletes the stored Coros tokens
+//   POST /api/coros/check        → lists Coros's tools and takes one sample from each
+//   GET  /api/coros/check        → the last check's summary
+//   GET  /api/coros/sample-pack  → the last check's full responses, as a download
+//
+// Every /api route except login and logout needs a signed session cookie. So do the two
+// /auth/coros pages.
 
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAuth } from './src/auth.js';
 import { createDb } from './src/db.js';
+import { createVault } from './src/crypto.js';
+import { createCorosAuth, DEFAULT_MCP_URL, CALLBACK_PATH } from './src/coros/oauth.js';
+import { createCorosClient } from './src/coros/client.js';
+import { runConnectionCheck, summarize, CHECK_SETTING } from './src/coros/check.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp({ env = process.env, db = createDb(env), now = Date.now } = {}) {
+export function createApp({
+  env = process.env,
+  db = createDb(env),
+  now = Date.now,
+  fetchFn = fetch,
+  corosOptions = {},   // tests point these at a stand-in Coros server
+} = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);   // Render terminates HTTPS in front of the app
@@ -26,6 +44,17 @@ export function createApp({ env = process.env, db = createDb(env), now = Date.no
     sessionSecret: env.SESSION_SECRET,
     now,
   });
+
+  const corosAuth = createCorosAuth({
+    db,
+    vault: createVault(env.TOKEN_KEY),
+    appUrl: env.APP_URL,
+    mcpUrl: env.COROS_MCP_URL || DEFAULT_MCP_URL,
+    fetchFn,
+    now,
+    ...corosOptions.auth,
+  });
+  const coros = createCorosClient({ auth: corosAuth, db, fetchFn, now, ...corosOptions.client });
 
   app.use((req, res, next) => {
     res.set({
@@ -57,8 +86,81 @@ export function createApp({ env = process.env, db = createDb(env), now = Date.no
     res.json({
       ok: true,
       database: await db.check(),
-      coros: { state: 'not_built', message: 'The Coros connection is not built yet.' },
+      coros: await corosAuth.status(),
     });
+  });
+
+  // ── Coros ──────────────────────────────────────────────────────────────────
+
+  const settingsPage = '/#/settings';
+
+  app.get('/auth/coros/start', async (req, res) => {
+    if (!auth.hasSession(req)) return res.redirect('/');
+    try {
+      res.redirect(await corosAuth.begin());
+    } catch (err) {
+      console.error('Coros sign-in could not start:', err.message);
+      await db.updateConnection({ last_error: `The Coros sign-in could not start: ${err.message}` }).catch(() => {});
+      res.redirect(settingsPage);
+    }
+  });
+
+  app.get(CALLBACK_PATH, async (req, res) => {
+    if (!auth.hasSession(req)) return res.redirect('/');
+    const text = value => (typeof value === 'string' ? value : undefined);
+    try {
+      await corosAuth.finish({
+        code: text(req.query.code),
+        state: text(req.query.state),
+        iss: text(req.query.iss),
+        error: text(req.query.error),
+        errorDescription: text(req.query.error_description),
+      });
+    } catch (err) {
+      console.error('Coros sign-in did not finish:', err.message);   // the reason is also saved for Settings
+    }
+    res.redirect(settingsPage);
+  });
+
+  app.post('/api/coros/disconnect', async (req, res, next) => {
+    try {
+      await corosAuth.disconnect();
+      res.json({ ok: true, coros: await corosAuth.status() });
+    } catch (err) { next(err); }
+  });
+
+  let checking = false;
+
+  app.post('/api/coros/check', async (req, res) => {
+    if (checking) {
+      return res.status(409).json({ ok: false, code: 'busy', error: 'A connection check is already running.' });
+    }
+    checking = true;
+    try {
+      const pack = await runConnectionCheck({ client: coros, db, now });
+      res.json({ ok: true, check: summarize(pack) });
+    } catch (err) {
+      const status = err.code === 'not_connected' ? 409 : 502;
+      res.status(status).json({ ok: false, code: err.code || 'coros_error', error: err.message });
+    } finally {
+      checking = false;
+    }
+  });
+
+  app.get('/api/coros/check', async (req, res, next) => {
+    try {
+      const pack = await db.getSetting(CHECK_SETTING);
+      res.json({ ok: true, check: pack ? summarize(pack) : null });
+    } catch (err) { next(err); }
+  });
+
+  app.get('/api/coros/sample-pack', async (req, res, next) => {
+    try {
+      const pack = await db.getSetting(CHECK_SETTING);
+      if (!pack) return res.status(404).json({ ok: false, code: 'no_check', error: 'Run the connection check first.' });
+      res.set('Content-Disposition', `attachment; filename="coros-sample-pack-${pack.createdAt.slice(0, 10)}.samplepack.json"`);
+      res.type('application/json').send(JSON.stringify(pack, null, 2));
+    } catch (err) { next(err); }
   });
 
   app.use('/api', (req, res) => {

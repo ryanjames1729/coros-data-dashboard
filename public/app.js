@@ -1,36 +1,14 @@
-// Page shell: sign-in, tab navigation, and the Settings checklist.
+// Page shell: sign-in and tab navigation. Each screen lives in views/.
 // Screens that are not built yet say so plainly.
+
+import { api, el, SignedOut } from './api.js';
+import { settings } from './views/settings.js';
 
 const $ = selector => document.querySelector(selector);
 
 const loginScreen = $('#login');
 const appScreen = $('#app');
 const view = $('#view');
-
-class SignedOut extends Error {}
-
-async function api(path, { method = 'GET', body } = {}) {
-  const response = await fetch(path, {
-    method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-    credentials: 'same-origin',
-  });
-  let data = null;
-  try { data = await response.json(); } catch { /* an empty or non-JSON reply */ }
-  if (response.status === 401 && path !== '/api/login') {
-    showLogin();
-    throw new SignedOut();
-  }
-  if (!response.ok) throw new Error((data && data.error) || `The server answered with an error (${response.status}).`);
-  return data;
-}
-
-function el(tag, props = {}, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
 
 // ── Sign-in ─────────────────────────────────────────────────────────────────
 
@@ -73,40 +51,16 @@ function notBuilt(what, milestone) {
     el('p', { className: 'muted' }, `${what} arrives with milestone ${milestone}.`))];
 }
 
-async function settings() {
-  const list = el('ul', { className: 'checklist' });
-  const card = el('section', { className: 'card stack' }, el('h2', {}, 'Setup'), list);
-  const signOut = el('button', { className: 'button', type: 'button' }, 'Sign out');
-  signOut.addEventListener('click', async () => {
-    await api('/api/logout', { method: 'POST' });
-    showLogin();
-  });
-
-  const item = (tone, title, detail) => el('li', {},
-    el('span', { className: `dot ${tone}` }),
-    el('div', {}, el('strong', {}, title), el('span', { className: 'muted' }, detail)));
-
-  list.append(item('good', 'Password protection', 'On. This device stays signed in for 30 days.'));
-
-  try {
-    const setup = await api('/api/setup');
-    const databaseTone = { connected: 'good', not_configured: 'bad', needs_schema: 'warn', error: 'bad' };
-    list.append(
-      item(databaseTone[setup.database.state] || 'bad', 'Database', setup.database.message),
-      item('', 'Coros', setup.coros.message));
-  } catch (err) {
-    if (err instanceof SignedOut) throw err;
-    list.append(item('bad', 'Setup check failed', err.message));
-  }
-
-  return [card, signOut];
+async function signOut() {
+  await api('/api/logout', { method: 'POST' });
+  showLogin();
 }
 
 const screens = {
   home:     { title: 'Home',     render: notBuilt('The home screen', 'M4') },
   calendar: { title: 'Calendar', render: notBuilt('The consistency calendar', 'M4') },
   recovery: { title: 'Recovery', render: notBuilt('The recovery trends screen', 'M6') },
-  settings: { title: 'Settings', render: settings },
+  settings: { title: 'Settings', render: () => settings({ signOut, rerender: route }) },
 };
 
 let routeCount = 0;
@@ -138,6 +92,7 @@ async function route() {
 }
 
 window.addEventListener('hashchange', route);
+window.addEventListener('signed-out', showLogin);
 
 // ── Start ───────────────────────────────────────────────────────────────────
 
