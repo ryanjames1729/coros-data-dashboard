@@ -20,6 +20,7 @@
 //   getActivity(id)              one activity with everything stored about it, or null
 //   getLaps(id) / saveLaps(id, data)   an activity's lap response, kept whole
 //   upsertDaily(rows)            add or refresh per-day values; only the given columns change
+//   listDaily({ from })          stored per-day values from that day on, oldest first
 //   stats()                      counts for the Settings screen
 //
 // Dates are text in YYYY-MM-DD form, in the Coros account's own time zone.
@@ -90,6 +91,7 @@ export function createUnavailableDb(message) {
     getLaps: fail,
     saveLaps: fail,
     upsertDaily: fail,
+    listDaily: fail,
     stats: fail,
   };
 }
@@ -190,6 +192,10 @@ export function createMemoryDb() {
 
     async upsertDaily(rows) {
       for (const row of rows) daily.set(row.day, { ...daily.get(row.day), ...row });
+    },
+    async listDaily({ from = '0000-00-00' } = {}) {
+      return [...daily.values()].filter(row => row.day >= from)
+        .sort((a, b) => (a.day < b.day ? -1 : 1)).map(row => ({ ...row }));
     },
 
     async stats() {
@@ -383,6 +389,12 @@ export function createSupabaseDb(client) {
     async saveLaps(labelId, data) {
       done(await client.from('activity_laps')
         .upsert({ label_id: labelId, data, fetched_at: new Date().toISOString() }, { onConflict: 'label_id' }), 'save laps');
+    },
+
+    async listDaily({ from = '0001-01-01' } = {}) {
+      return everyRow('daily_metrics',
+        'day, hrv_avg, test_rhr, sleep_asleep_min, sleep_total_min, stress_avg, load_7d, load_6w, load_ratio',
+        ['day'], query => query.gte('day', from));
     },
 
     async stats() {

@@ -155,6 +155,26 @@ and once for dark). They were chosen as a set that any two can be told apart wit
 forms of colour blindness and that stands out from the card background, so change them as a
 set, not one at a time.
 
+## Recovery
+
+The Recovery tab charts overnight HRV, resting heart rate, sleep and stress day by day, under
+Coros's training load for the same days. Choose 4 weeks, 3 months or 12 months; touch any chart
+to read that day on all of them.
+
+- Each chart shows the **daily reading** (dots), the **7-day average** (line) and **your normal
+  range** (shaded).
+- The **normal range** for a day is the average of the readings from the 60 days before it,
+  plus and minus one standard deviation. It needs at least 14 readings, and days without a
+  reading are skipped, never counted as zero.
+- **This week against your normal** compares the average of the last 7 days with today's
+  normal range. Lower HRV, a higher resting heart rate, shorter sleep and higher stress are
+  marked as the directions to watch.
+- **Training load** is Coros's own 7-day (short-term) and 6-week (long-term) load.
+- Resting heart rate is Coros's daily resting reading; sleep is time asleep in the main sleep.
+
+The calculations are in [`src/metrics.js`](src/metrics.js) (`normalRanges`, `movingAverage`,
+`buildRecovery`).
+
 ## Workout pages
 
 Tap a workout on Home or in the Calendar to open it. The page shows its figures, pace (speed

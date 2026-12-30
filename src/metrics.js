@@ -201,3 +201,119 @@ export function buildCalendar(rows, { today, target = DEFAULT_WEEKLY_TARGET }) {
     weeksOnTarget: weekStreaks(weeks),
   };
 }
+
+// ── Recovery trends ─────────────────────────────────────────────────────────
+//
+// Each recovery signal (overnight HRV, resting heart rate, sleep, stress) is shown day by day
+// with a 7-day average and its own normal range. The lists below are all the same length, one
+// entry per calendar day, with null for a day without a reading: a missing night is never
+// treated as zero.
+
+export const BASELINE_DAYS = 60;          // the normal range looks back this far
+export const BASELINE_MIN_READINGS = 14;  // and needs at least this many readings
+export const AVERAGE_DAYS = 7;
+export const AVERAGE_MIN_READINGS = 3;
+export const RECOVERY_DAYS = 365;
+
+const reading = value => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+
+// For each day, the average of the previous `days` days (that day not included), plus and
+// minus one standard deviation. Null until there are `min` readings to go on.
+//   -> [{ mean, low, high } | null, …]
+export function normalRanges(values, { days = BASELINE_DAYS, min = BASELINE_MIN_READINGS } = {}) {
+  return values.map((unused, index) => {
+    const past = values.slice(Math.max(0, index - days), index).filter(value => reading(value) !== null);
+    if (past.length < Math.max(2, min)) return null;
+    const mean = past.reduce((sum, value) => sum + value, 0) / past.length;
+    const spread = Math.sqrt(past.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (past.length - 1));
+    return { mean, low: mean - spread, high: mean + spread };
+  });
+}
+
+// For each day, the average of the `days` days ending on it. Null with fewer than `min` readings.
+export function movingAverage(values, { days = AVERAGE_DAYS, min = AVERAGE_MIN_READINGS } = {}) {
+  return values.map((unused, index) => {
+    const recent = values.slice(Math.max(0, index - days + 1), index + 1).filter(value => reading(value) !== null);
+    return recent.length < min ? null : recent.reduce((sum, value) => sum + value, 0) / recent.length;
+  });
+}
+
+// Where a value sits against a normal range: 'below', 'within' or 'above' (null if either is unknown).
+export function againstRange(value, range) {
+  if (reading(value) === null || !range) return null;
+  if (value < range.low) return 'below';
+  return value > range.high ? 'above' : 'within';
+}
+
+// The signals, in the order shown. `read` picks the day's reading from a stored row; `worse`
+// says which side of the normal range is the one to watch.
+export const RECOVERY_SIGNALS = [
+  { key: 'hrv', name: 'Overnight HRV', unit: 'ms', worse: 'below', read: row => reading(row.hrv_avg) },
+  { key: 'rhr', name: 'Resting heart rate', unit: 'bpm', worse: 'above', read: row => reading(row.test_rhr) },
+  // Time asleep in the main sleep; the day's sleep stages total where Coros gave only that.
+  { key: 'sleep', name: 'Sleep', unit: 'min', worse: 'below', read: row => reading(row.sleep_asleep_min) ?? reading(row.sleep_total_min) },
+  { key: 'stress', name: 'Stress', unit: '', worse: 'above', read: row => reading(row.stress_avg) },
+];
+
+const round1 = value => (value === null ? null : Math.round(value * 10) / 10);
+
+// The recovery screen: up to twelve months, day by day, ending today.
+//   rows: stored daily values (any order, days may be missing), ideally reaching 60 days
+//         further back than what is shown, so the first days shown have a normal range.
+export function buildRecovery(rows, { today, days = RECOVERY_DAYS } = {}) {
+  const byDay = new Map(rows.filter(row => isDay(row.day) && row.day <= today).map(row => [row.day, row]));
+  const stored = [...byDay.keys()].sort();
+  if (stored.length === 0) return { today, hasData: false, days: [], signals: [], load: null };
+
+  const firstShown = stored[0] > addDays(today, -(days - 1)) ? stored[0] : addDays(today, -(days - 1));
+  const firstUsed = stored[0] > addDays(firstShown, -BASELINE_DAYS) ? stored[0] : addDays(firstShown, -BASELINE_DAYS);
+  const allDays = [];
+  for (let day = firstUsed; day <= today; day = addDays(day, 1)) allDays.push(day);
+  const skip = daysBetween(firstUsed, firstShown);
+  const shown = list => list.slice(skip);
+
+  const signals = RECOVERY_SIGNALS.map(signal => {
+    const values = allDays.map(day => (byDay.has(day) ? signal.read(byDay.get(day)) : null));
+    const average = movingAverage(values);
+    const ranges = normalRanges(values);
+    const last = values.length - 1;
+    const state = againstRange(average[last], ranges[last]);
+    let latest = null;
+    for (let index = last; index >= 0 && latest === null; index -= 1) {
+      if (values[index] !== null) latest = { day: allDays[index], value: values[index] };
+    }
+    return {
+      key: signal.key, name: signal.name, unit: signal.unit, worse: signal.worse,
+      values: shown(values),
+      average: shown(average).map(round1),
+      low: shown(ranges).map(range => (range ? round1(range.low) : null)),
+      high: shown(ranges).map(range => (range ? round1(range.high) : null)),
+      readings: shown(values).filter(value => value !== null).length,
+      now: {
+        average: round1(average[last]),
+        low: ranges[last] ? round1(ranges[last].low) : null,
+        high: ranges[last] ? round1(ranges[last].high) : null,
+        state,
+        watch: state !== null && state === signal.worse,
+        latest,
+      },
+    };
+  });
+
+  const column = name => shown(allDays.map(day => (byDay.has(day) ? reading(Number(byDay.get(day)[name] ?? NaN)) : null)));
+  const short = column('load_7d');
+  const long = column('load_6w');
+  const lastLoad = short.length - 1 - [...short].reverse().findIndex(value => value !== null);
+  const load = short.some(value => value !== null)
+    ? {
+      short, long,
+      now: { day: shown(allDays)[lastLoad], short: short[lastLoad], long: long[lastLoad], ratio: reading(Number(byDay.get(shown(allDays)[lastLoad])?.load_ratio ?? NaN)) },
+    }
+    : null;
+
+  return {
+    today, hasData: signals.some(signal => signal.readings > 0) || load !== null,
+    days: shown(allDays), signals, load,
+    baselineDays: BASELINE_DAYS, baselineMinReadings: BASELINE_MIN_READINGS, averageDays: AVERAGE_DAYS,
+  };
+}

@@ -1,9 +1,9 @@
 // Page shell: sign-in and tab navigation. Each screen lives in views/.
-// Screens that are not built yet say so plainly.
 
 import { api, el, SignedOut } from './api.js';
 import { home } from './views/home.js';
 import { calendar } from './views/calendar.js';
+import { recovery } from './views/recovery.js';
 import { settings } from './views/settings.js';
 import { activity } from './views/activity.js';
 
@@ -48,12 +48,6 @@ $('#login-form').addEventListener('submit', async event => {
 
 // ── Screens ─────────────────────────────────────────────────────────────────
 
-function notBuilt(what, milestone) {
-  return () => [el('section', { className: 'card stack' },
-    el('h2', {}, 'Not built yet'),
-    el('p', { className: 'muted' }, `${what} arrives with milestone ${milestone}.`))];
-}
-
 async function signOut() {
   await api('/api/logout', { method: 'POST' });
   showLogin();
@@ -62,7 +56,7 @@ async function signOut() {
 const screens = {
   home:     { title: 'Home',     render: home },
   calendar: { title: 'Calendar', render: calendar },
-  recovery: { title: 'Recovery', render: notBuilt('The recovery trends screen', 'M6') },
+  recovery: { title: 'Recovery', render: recovery },
   settings: { title: 'Settings', render: () => settings({ signOut, rerender: route }) },
   // Reached from a workout on Home or Calendar (#/activity/<id>), not from a tab.
   activity: { title: 'Workout', tab: false, render: id => activity(id, { back }) },

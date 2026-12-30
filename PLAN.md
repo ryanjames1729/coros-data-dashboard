@@ -10,7 +10,7 @@ after each for his go-ahead.
 - [x] M3 Sync and storage (built and tested against a stand-in; first live sync still to be confirmed by Ryan)
 - [x] M4 Home screen and consistency calendar (built and tested with made-up data; Ryan to check against the Coros app)
 - [x] M5 Activity deep-dives (built and tested with made-up data; Ryan to check two real workouts against the Coros app)
-- [ ] M6 Recovery trends
+- [x] M6 Recovery trends (built and tested with made-up data; Ryan to check against the Coros app)
 - [ ] M7 Over-reaching status and email
 - [ ] M8 Hardening and handover, then the Phase 4 review
 
@@ -207,6 +207,19 @@ current every hour.
 - **Verified by:** baseline tests, including missing nights and the first weeks of data.
   Screenshots. Ryan: acceptance check 7.
 - **Routing:** sonnet, medium effort, main thread
+- **As built (2026-12-30):** 2 new code files and 7 edited, against 4 planned. The extras are a
+  read of the stored daily values (`src/db.js` and its test), the trend chart
+  (`public/charts.js`), and wiring and styles (`public/app.js`, `public/app.css`).
+  - The *normal range* is built as defined, with two details added: the day itself is not part
+    of its own range, and a range needs at least 14 readings in the 60 days.
+  - Each signal is shown as daily readings, a 7-day average and the normal range. "This week
+    against your normal" compares the 7-day average with today's range. Because an average of
+    seven days moves less than single days do, it leaves the range less often than single
+    days would. M7 uses the same comparison, so this is the definition to confirm.
+  - Training load is Coros's own 7-day and 6-week load, on its own chart above the others on
+    the same days. Touching any chart marks that day on all of them.
+  - Resting heart rate is Coros's daily resting reading; sleep is time asleep in the main
+    sleep. Days Coros gave no reading for are left empty.
 
 ### M7 Over-reaching status and email
 

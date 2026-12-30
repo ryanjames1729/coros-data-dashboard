@@ -15,6 +15,9 @@
 //
 //   GET  /api/home             → this week, streaks, latest workout, totals by sport
 //   GET  /api/calendar         → every stored day's activities, weekly results, streaks
+//   GET  /api/recovery         → HRV, resting heart rate, sleep, stress and load, day by day
+//   GET  /api/activities/:id   → one workout: figures, laps, heart-rate drift, similar workouts
+//   GET  /api/activities/:id/sample → what Coros sends for that workout, as a download
 //   GET  /api/weekly-target    → the weekly target in active days
 //   PUT  /api/weekly-target    → changes it (1 to 7)
 //
@@ -36,7 +39,8 @@ import { runConnectionCheck, summarize, CHECK_SETTING } from './src/coros/check.
 import { createSync, loadState } from './src/sync.js';
 import { buildActivity, createActivityReader, SIMILAR_DAYS } from './src/activity.js';
 import {
-  buildHome, buildCalendar, resolveToday, clampTarget, addDays, DEFAULT_WEEKLY_TARGET,
+  buildHome, buildCalendar, buildRecovery, resolveToday, clampTarget, addDays, DEFAULT_WEEKLY_TARGET,
+  RECOVERY_DAYS, BASELINE_DAYS,
 } from './src/metrics.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -185,6 +189,15 @@ export function createApp({
       const { today, target, lastOkAt, historyLoading } = await viewContext(req);
       const rows = await db.listActivities();
       res.json({ ok: true, ...buildCalendar(rows, { today, target }), lastOkAt, historyLoading });
+    } catch (err) { next(err); }
+  });
+
+  // Recovery signals day by day, each with its 7-day average and normal range.
+  app.get('/api/recovery', async (req, res, next) => {
+    try {
+      const { today, lastOkAt, historyLoading } = await viewContext(req);
+      const rows = await db.listDaily({ from: addDays(today, -(RECOVERY_DAYS + BASELINE_DAYS)) });
+      res.json({ ok: true, ...buildRecovery(rows, { today }), lastOkAt, historyLoading });
     } catch (err) { next(err); }
   });
 

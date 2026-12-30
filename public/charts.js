@@ -3,6 +3,10 @@
 //
 // One measure per chart: two measures on different scales get two charts that share the same
 // horizontal axis, never two scales on one chart.
+//
+//   lineChart(spec)    one series against laps, with a tooltip (workout page)
+//   trendChart(spec)   a value day by day with its 7-day average and normal range; charts in
+//                      one chartGroup() share a selected day (recovery page)
 
 import { el } from './api.js';
 
@@ -148,7 +152,7 @@ export function lineChart(spec) {
       for (const old of live) {
         if (!old.chart.canvas || !old.chart.canvas.isConnected) { old.chart.destroy(); live.delete(old); }
       }
-      live.add({ chart: new Chart(canvas, settings(spec)), spec });
+      live.add({ chart: new Chart(canvas, settings(spec)), build: () => settings(spec) });
       status.remove();
     } catch (err) {
       status.textContent = `${err.message} The table below has every value.`;
@@ -165,6 +169,171 @@ window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () 
     const { canvas } = entry.chart;
     entry.chart.destroy();
     live.delete(entry);
-    if (canvas && canvas.isConnected) live.add({ chart: new window.Chart(canvas, settings(entry.spec)), spec: entry.spec });
+    if (canvas && canvas.isConnected) {
+      const chart = new window.Chart(canvas, entry.build());
+      live.add({ chart, build: entry.build });
+      if (entry.member) entry.member.chart = chart;
+    }
   }
 });
+
+// ── Trends over time ────────────────────────────────────────────────────────
+
+// Charts in one group show the same selected day: touching one marks that day on all of them
+// and each chart's readout gives its value for it. With nothing selected, readouts show the
+// latest day.
+export function chartGroup() {
+  const members = new Set();
+  return {
+    members,
+    select(index) {
+      for (const member of members) {
+        member.readout.textContent = member.spec.readout(index);
+        if (member.chart) {
+          member.chart.$selected = index;
+          member.chart.draw();
+        }
+      }
+    },
+  };
+}
+
+// A vertical hairline at the selected day, and a ringed point where each line crosses it.
+const selectedDay = {
+  id: 'selectedDay',
+  afterDatasetsDraw(chart, unused, options) {
+    const index = chart.$selected;
+    if (index === null || index === undefined) return;
+    const { ctx, chartArea: { top, bottom }, scales: { x, y } } = chart;
+    const at = x.getPixelForValue(index);
+    ctx.save();
+    ctx.strokeStyle = options.colour;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(at, top);
+    ctx.lineTo(at, bottom);
+    ctx.stroke();
+    chart.data.datasets.forEach(dataset => {
+      const value = dataset.data[index];
+      if (!dataset.$marked || value === null || value === undefined) return;
+      ctx.beginPath();
+      ctx.arc(at, y.getPixelForValue(value), 4, 0, Math.PI * 2);
+      ctx.fillStyle = dataset.borderColor;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = options.surface;
+      ctx.stroke();
+    });
+    ctx.restore();
+  },
+  afterEvent(chart, args, options) {
+    if (args.event.type === 'mouseout') options.group.select(null);
+  },
+};
+
+const withAlpha = (hex, alpha) => {
+  const value = hex.replace('#', '');
+  const [r, g, b] = [0, 2, 4].map(start => parseInt(value.slice(start, start + 2), 16));
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+};
+
+function trendSettings(spec) {
+  const c = colours(spec);
+  const hidden = { borderWidth: 0, pointRadius: 0, pointHoverRadius: 0 };
+  const datasets = [];
+  if (spec.low && spec.high) {
+    datasets.push({ ...hidden, data: spec.low, fill: false });
+    datasets.push({ ...hidden, data: spec.high, fill: '-1', backgroundColor: withAlpha(c.muted, 0.2) });   // the normal range
+  }
+  if (spec.values) {
+    datasets.push({   // each day's reading, as a small quiet dot
+      data: spec.values, showLine: false, pointRadius: spec.values.length > 120 ? 1 : 2, pointHoverRadius: 0,
+      pointBackgroundColor: withAlpha(c.muted, 0.75), pointBorderWidth: 0,
+    });
+  }
+  for (const line of spec.lines) {
+    datasets.push({
+      data: line.values, borderColor: line.quiet ? c.muted : c.series, borderWidth: line.quiet ? 1.5 : 2,
+      borderDash: line.quiet ? [5, 4] : [], pointRadius: 0, pointHoverRadius: 0, tension: 0, spanGaps: false, $marked: true,
+    });
+  }
+  return {
+    type: 'line',
+    data: { labels: spec.days, datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      events: ['mousemove', 'mouseout', 'click', 'touchstart', 'touchmove'],
+      onHover(event, unused, chart) {
+        if (event.x === null || event.type === 'mouseout') return;
+        const index = Math.round(chart.scales.x.getValueForPixel(event.x));
+        spec.group.select(Math.max(0, Math.min(spec.days.length - 1, index)));
+      },
+      layout: { padding: { top: 6, right: 6 } },
+      scales: {
+        x: {
+          grid: { display: false },
+          border: { color: c.line },
+          ticks: {
+            color: c.muted, font: { size: 11 }, maxRotation: 0, autoSkip: false,
+            callback: (value, index) => spec.tickLabel(index),
+          },
+        },
+        y: {
+          grace: '8%',
+          grid: { color: c.line, lineWidth: 1 },
+          border: { display: false },
+          afterFit: scale => { scale.width = 44; },
+          ticks: {
+            color: c.muted, font: { size: 11 }, maxTicksLimit: 5, stepSize: spec.stepSize,
+            callback: value => spec.formatTick(value),
+          },
+        },
+      },
+      plugins: {
+        legend: { display: false },    // the page has one legend for all the charts
+        tooltip: { enabled: false },   // the readout above the chart gives the values
+        filler: { propagate: false },
+        selectedDay: { colour: c.muted, surface: c.surface, group: spec.group },
+      },
+    },
+    plugins: [selectedDay],
+  };
+}
+
+// trendChart(spec) → a <figure> with a heading, a readout and the chart.
+//   spec: { title, unit, days, values?, low?, high?, lines: [{ values, quiet? }], group,
+//           formatTick, tickLabel(index), readout(index | null), summary, stepSize?, colourVar? }
+export function trendChart(spec) {
+  const canvas = el('canvas', { role: 'img', ariaLabel: spec.summary });
+  const readout = el('p', { className: 'readout' }, spec.readout(null));
+  const status = el('p', { className: 'muted small chart-status' }, 'Loading chart…');
+  const member = { spec, readout, chart: null };
+  spec.group.members.add(member);
+  const figure = el('figure', { className: 'chart' },
+    el('figcaption', { className: 'chart-head' },
+      el('h3', {}, spec.title, spec.unit && el('span', { className: 'muted unit' }, ` ${spec.unit}`)),
+      readout),
+    el('div', { className: 'chart-plot short' }, canvas), status);
+
+  (async () => {
+    try {
+      const Chart = await loadLibrary();
+      for (let frame = 0; frame < 120 && !canvas.isConnected; frame += 1) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+      if (!canvas.isConnected) return;
+      for (const old of live) {
+        if (!old.chart.canvas || !old.chart.canvas.isConnected) { old.chart.destroy(); live.delete(old); }
+      }
+      member.chart = new Chart(canvas, trendSettings(spec));
+      live.add({ chart: member.chart, build: () => trendSettings(spec), member });
+      status.remove();
+    } catch (err) {
+      status.textContent = `${err.message} The figures above the chart still show the latest values.`;
+    }
+  })();
+
+  return figure;
+}

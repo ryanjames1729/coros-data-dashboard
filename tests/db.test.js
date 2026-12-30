@@ -208,6 +208,16 @@ for (const [kind, make] of [['memory', () => createMemoryDb()], ['Supabase', () 
     }
   });
 
+  test(`${kind}: daily values are listed oldest first, from a given day on`, async () => {
+    const db = make();
+    await db.upsertDaily([{ day: '2030-03-03', hrv_avg: 58 }, { day: '2030-03-01', hrv_avg: 61 }, { day: '2030-03-02', test_rhr: 50 }]);
+    assert.deepEqual((await db.listDaily()).map(row => row.day), ['2030-03-01', '2030-03-02', '2030-03-03']);
+    const later = await db.listDaily({ from: '2030-03-02' });
+    assert.deepEqual(later.map(row => row.day), ['2030-03-02', '2030-03-03']);
+    assert.equal(later[0].test_rhr, 50);
+    assert.equal(later[1].hrv_avg, 58);
+  });
+
   test(`${kind}: activities are listed oldest first, from a given day on`, async () => {
     const db = make();
     await db.upsertActivities([
