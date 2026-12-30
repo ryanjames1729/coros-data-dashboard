@@ -1,0 +1,11 @@
+node_modules/
+.env
+.env.*
+!.env.example
+
+# Coros sample packs and anything else exported from the app is personal health data
+samples/
+*.samplepack.json
+
+npm-debug.log*
+.DS_Store

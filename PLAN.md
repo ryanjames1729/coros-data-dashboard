@@ -1,11 +1,11 @@
 # Plan: Coros training dashboard
 
-Status: **draft, waiting for Ryan's approval** (Phase 2 gate). Scope is in [SCOPE.md](SCOPE.md).
+Status: **approved by Ryan** on 2026-12-30. Scope is in [SCOPE.md](SCOPE.md).
 
 Eight milestones. Each one ends with something Ryan can check himself, and the build stops
 after each for his go-ahead.
 
-- [ ] M1 Skeleton, password, deployed
+- [x] M1 Skeleton, password, deployed (built and tested; Ryan's check on Render still to do)
 - [ ] M2 Coros sign-in and connection check
 - [ ] M3 Sync and storage
 - [ ] M4 Home screen and consistency calendar
@@ -74,9 +74,10 @@ Secrets go straight into Render and GitHub, never into chat or the repository.
 A locked app that runs on Render and opens on a phone, with empty screens and bottom
 navigation.
 
-- **Files (11):** `package.json`, `.gitignore`, `.env.example`, `server.js`, `src/auth.js`,
+- **Files (14):** `package.json`, `.gitignore`, `.env.example`, `server.js`, `src/auth.js`,
   `src/db.js`, `supabase/schema.sql`, `public/index.html`, `public/app.css`, `public/app.js`,
-  `tests/auth.test.js`, plus `.github/workflows/tests.yml` and a setup section in `README.md`
+  `tests/auth.test.js`, `tests/db.test.js`, `.github/workflows/tests.yml`, `README.md`, plus
+  the generated `package-lock.json`
 - **Verified by:** `npm test` (session cookie, wrong password, lockout after repeated wrong
   attempts, every `/api` route refusing without a session). A browser run at phone width with
   screenshots. Ryan: acceptance check 1 on the Render URL.
