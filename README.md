@@ -7,8 +7,8 @@ injury.
 It is being built in milestones. [SCOPE.md](SCOPE.md) says what v1 includes and
 [PLAN.md](PLAN.md) tracks progress. So far the app has password sign-in, the four tabs, a
 Settings screen that shows what is set up, the Coros sign-in with a connection check, the
-hourly sync that copies twelve months of Coros data into Supabase, and the Home and Calendar
-screens.
+hourly sync that copies twelve months of Coros data into Supabase, the Home and Calendar
+screens, workout pages, recovery trends, and the over-reaching status with its alert email.
 
 > This repository is public. Training data, tokens and passwords never go in it. They live in
 > Supabase and in Render's environment settings.
@@ -18,7 +18,9 @@ screens.
 - **Render** runs the Node and Express server.
 - **Supabase** stores the data.
 - **GitHub Actions** runs the tests on every push and starts the hourly Coros sync. The sync
-  itself runs on Render; the Action only asks for it and checks that it finished.
+  itself runs on Render; the Action only asks for it and checks that it finished. The same
+  hourly job sends the alert emails, because Render's free web services cannot reach a mail
+  server.
 
 ## Setup
 
@@ -154,6 +156,59 @@ The five sport colours are in [`public/app.css`](public/app.css) (`--sport-…`,
 and once for dark). They were chosen as a set that any two can be told apart with the common
 forms of colour blindness and that stands out from the card background, so change them as a
 set, not one at a time.
+
+## Training status and alert emails
+
+The first card on Home is one status for today: **green**, **yellow** or **red**, with the
+reasons in plain words. **All checks** lists every check behind it, and **How the last 12
+months look** replays the same rules over the stored year, week by week, so the numbers can be
+compared with how those weeks felt.
+
+| Check | Yellow | Red |
+|---|---|---|
+| Load ratio: Coros's 7-day load divided by its 6-week load | above 1.3 | above 1.5 |
+| Training time: the last 7 days against the average of the four weeks before, overall and for each sport | 25% higher | 50% higher |
+| HRV, 7-day average | below your normal range | |
+| Resting heart rate, 7-day average | above your normal range | |
+| Sleep | 3 of the last 5 nights under 6 hours | |
+| Rest days | 10 active days in a row | |
+| Climbing or bouldering | 3 days in a row | |
+
+- The day is **red** when a load check is red, when a load check is flagged while HRV, resting
+  heart rate or sleep is flagged too, or when all three of those are flagged at once. It is
+  **yellow** when anything else is flagged, and **green** otherwise.
+- The normal range is the one on the Recovery tab. A check Coros gave no data for never raises
+  the status.
+- The training-time checks need five weeks of history, and ignore small amounts (under two
+  hours a week overall, or an hour and a half for one sport) where a percentage means little.
+- Every number is in [`config/thresholds.js`](config/thresholds.js). The rules are in
+  [`src/status.js`](src/status.js).
+- This is a guide worked out from your own numbers. It is not medical advice.
+
+### Alert emails
+
+After each sync the dashboard works out the status. If it has got worse (green to yellow,
+green to red, or yellow to red), it writes an email with the reasons, at most one a day. The hourly GitHub job collects the email, sends it through Gmail and tells the dashboard
+it went. An email that could not be sent waits for the next run; after two days it is dropped.
+
+To turn the emails on, add three repository secrets on GitHub (**Settings → Secrets and
+variables → Actions → New repository secret**), next to `CRON_SECRET`:
+
+| Secret | Value |
+|---|---|
+| `SMTP_USERNAME` | The Gmail address that sends the email |
+| `SMTP_PASSWORD` | A Gmail **app password** for that address (Google Account → Security → 2-Step Verification → App passwords), not the account password |
+| `EMAIL_TO` | Where alerts go. Several addresses can be separated by commas |
+
+Optional: `SMTP_HOST` and `SMTP_PORT` for a mail service other than Gmail, and `EMAIL_FROM`.
+
+To check it, tap **Send test email** under **Settings → Alert emails**. The email goes out
+with the next hourly run, at 17 minutes past the hour. To send it straight away, run the job
+by hand: **Actions → Hourly Coros sync → Run workflow**. Settings then shows when the last
+email was sent.
+
+The job's log is public, so nothing about an email is printed there: not its text, and not
+whether there was one. The dashboard hands emails only to a caller with `CRON_SECRET`.
 
 ## Recovery
 

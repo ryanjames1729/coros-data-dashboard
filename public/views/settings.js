@@ -100,6 +100,60 @@ function corosCard(coros, lastCheck, rerender) {
 
 // ── Weekly target ────────────────────────────────────────────────────────────
 
+// Alert emails are sent by the hourly job on GitHub, so this card can only say what is
+// waiting and what went; whether the mail settings are in place shows from the job collecting.
+function alertsCard(first) {
+  const body = el('div', { className: 'stack' });
+  const note = el('p', { className: 'error', role: 'alert', hidden: true });
+  const button = el('button', { className: 'button', type: 'button' }, 'Send test email');
+  const kind = sent => (sent.kind === 'test' ? 'a test email' : `a ${sent.level} status alert`);
+
+  const show = (alerts, justQueued = false) => {
+    const lines = [];
+    if (alerts.lastSent) lines.push(item('good', 'Last email sent', `${formatDate(alerts.lastSent.at)}: ${kind(alerts.lastSent)}.`));
+    else if (alerts.collectedAt) lines.push(item('', 'No email sent yet', `The hourly job last looked for one ${formatDate(alerts.collectedAt)}.`));
+    else {
+      lines.push(item('warn', 'The hourly job has not collected an email yet',
+        'It sends them once the SMTP_USERNAME, SMTP_PASSWORD and EMAIL_TO secrets are in the GitHub repository. '
+        + 'The README has the steps.'));
+    }
+    if (alerts.waiting > 0) {
+      lines.push(item('warn', `${alerts.waiting === 1 ? '1 email is' : `${alerts.waiting} emails are`} waiting`,
+        'It goes out with the next hourly run, at 17 minutes past the hour. To send it now, open the repository on '
+        + 'GitHub → Actions → Hourly Coros sync → Run workflow.'));
+    }
+    body.replaceChildren(...[
+      el('ul', { className: 'checklist compact' }, lines),
+      justQueued && el('p', { className: 'good' }, '✓ Test email queued.'),
+      alerts.changes.length > 0 && el('details', {},
+        el('summary', {}, 'Recent status changes'),
+        el('ul', { className: 'counts' }, alerts.changes.map(change => el('li', {},
+          el('span', {}, `${dayName(change.day)}: ${change.from} to ${change.to}`),
+          el('span', { className: 'muted' }, change.alerted ? 'email queued' : 'no email'))))),
+    ].filter(Boolean));
+  };
+
+  button.addEventListener('click', async () => {
+    note.hidden = true;
+    button.disabled = true;
+    try {
+      show(await api('/api/alerts/test', { method: 'POST' }), true);
+    } catch (err) {
+      if (err instanceof SignedOut) return;
+      note.textContent = err.message;
+      note.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  show(first);
+
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Alert emails'),
+    el('p', { className: 'muted' }, 'You get an email when your training status gets worse, at most once a day.'),
+    body, button, note);
+}
+
 function targetCard(days) {
   const value = el('strong', { className: 'stepper-value', ariaLive: 'polite' }, String(days));
   const note = el('p', { className: 'error', role: 'alert', hidden: true });
@@ -304,6 +358,7 @@ export async function settings({ signOut, rerender }) {
     corosCard(setup.coros, last.check, rerender),
     syncStatus && syncCard(setup.coros.state === 'connected', syncStatus),
     target && targetCard(target.days),
+    setup.alerts && alertsCard(setup.alerts),
     signOutButton,
     setup.version && el('p', { className: 'muted small footnote' }, `Version ${setup.version}`),
   ].filter(Boolean);

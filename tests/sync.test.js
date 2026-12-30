@@ -518,3 +518,39 @@ test('a sync cannot start before Coros is connected', async () => {
     assert.equal((await response.json()).code, 'not_connected');
   } finally { await site.close(); }
 });
+
+test('after a sync the over-reaching status is noted, and a worse one leaves an email waiting', async () => {
+  const site = await startSite();
+  try {
+    assert.equal(await site.db.getSetting('status_state'), null);
+    assert.equal((await site.request('/api/sync', { method: 'POST', secret: CRON_SECRET })).status, 202);
+    await site.idle();
+
+    let noted = await site.db.getSetting('status_state');
+    assert.equal(noted.day, TODAY);
+    assert.equal(noted.level, 'green');
+    const outbox = async () => (await (await site.request('/api/alerts/outbox', { secret: CRON_SECRET })).json()).alerts;
+    assert.deepEqual(await outbox(), []);
+
+    // Move on to a day when the stand-in account's load ratio is over the yellow line.
+    let later = addDays(TODAY, 1);
+    while (Math.round(Date.parse(`${later}T00:00:00Z`) / 86_400_000) % 40 !== 39) later = addDays(later, 1);
+    site.account.today = later;
+    assert.equal((await site.request('/api/sync', { method: 'POST', cookie: site.cookie })).status, 202);
+    await site.idle();
+
+    noted = await site.db.getSetting('status_state');
+    assert.equal(noted.day, later);
+    assert.notEqual(noted.level, 'green', 'the load ratio alone makes it at least yellow');
+    const waiting = await outbox();
+    assert.equal(waiting.length, 1);
+    assert.match(waiting[0].subject, /^Training status: (Yellow|Red)$/);
+    assert.match(waiting[0].text, new RegExp(`from green to ${noted.level}`));
+    assert.match(waiting[0].text, /Short-term load is 1\.\d\d times your long-term load, above 1\.3\./);
+
+    // The same status at the next sync is not news.
+    assert.equal((await site.request('/api/sync', { method: 'POST', cookie: site.cookie })).status, 202);
+    await site.idle();
+    assert.equal((await outbox()).length, 1);
+  } finally { await site.close(); }
+});

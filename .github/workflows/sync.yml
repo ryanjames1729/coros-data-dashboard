@@ -11,6 +11,11 @@
 #   3. GitHub → this repo → Settings → Secrets and variables → Actions → New repository
 #      secret → name CRON_SECRET, same value.
 #
+# Alert emails: after the sync, this job also sends any alert email the dashboard has waiting
+# (the dashboard cannot reach a mail server itself). To turn that on, add three more repository
+# secrets: SMTP_USERNAME (a Gmail address), SMTP_PASSWORD (a Gmail app password) and EMAIL_TO.
+# Nothing about an email is ever printed in this log, not even whether one was sent.
+#
 # Run it by hand any time from the Actions tab → "Hourly Coros sync" → Run workflow.
 #
 # GitHub pauses scheduled jobs in a repository with no activity for 60 days and emails you
@@ -23,7 +28,8 @@ on:
     - cron: '17 * * * *'   # once an hour, at 17 minutes past
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read   # to fetch the alert script; nothing is written
 
 concurrency:
   group: hourly-coros-sync
@@ -92,3 +98,23 @@ jobs:
             exit 1
           fi
           echo "Sync finished."
+
+      # Runs even when the sync was skipped or failed, so a waiting email still goes out.
+      - name: Check out the alert script
+        if: always()
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Send any alert email that is waiting
+        if: always()
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+        run: python3 .github/scripts/send_alerts.py

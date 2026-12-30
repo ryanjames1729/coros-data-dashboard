@@ -6,6 +6,7 @@ import { calendar } from './views/calendar.js';
 import { recovery } from './views/recovery.js';
 import { settings } from './views/settings.js';
 import { activity } from './views/activity.js';
+import { status } from './views/status.js';
 
 const $ = selector => document.querySelector(selector);
 
@@ -59,17 +60,20 @@ const screens = {
   recovery: { title: 'Recovery', render: recovery },
   settings: { title: 'Settings', render: () => settings({ signOut, rerender: route }) },
   // Reached from a workout on Home or Calendar (#/activity/<id>), not from a tab.
-  activity: { title: 'Workout', tab: false, render: id => activity(id, { back }) },
+  activity: { title: 'Workout', tab: false, render: id => activity(id, { back: () => back() }) },
+  // Reached from the status card on Home.
+  status:   { title: 'Training status', tab: false, render: () => status({ back: () => back('#/home') }) },
 };
 
 let routeCount = 0;
 let screensShown = 0;
 let shownHash = null;
 
-// Back from a workout: to the screen it was opened from, or the calendar if it was opened directly.
-function back() {
+// Back from a workout or the status screen: to the screen it was opened from, or a fixed one
+// if it was opened directly.
+function back(fallback = '#/calendar') {
   if (screensShown > 1) history.back();
-  else location.hash = '#/calendar';
+  else location.hash = fallback;
 }
 
 async function route() {

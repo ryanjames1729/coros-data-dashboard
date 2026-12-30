@@ -18,6 +18,11 @@
 //   GET  /api/recovery         → HRV, resting heart rate, sleep, stress and load, day by day
 //   GET  /api/activities/:id   → one workout: figures, laps, heart-rate drift, similar workouts
 //   GET  /api/activities/:id/sample → what Coros sends for that workout, as a download
+//   GET  /api/status           → today's green / yellow / red status and every check behind it
+//   GET  /api/status/history   → the same rules replayed over the stored year, by week
+//   POST /api/alerts/test      → queues a test email for the hourly job to send
+//   GET  /api/alerts/outbox    → emails waiting to be sent (hourly job)
+//   POST /api/alerts/delivered → the hourly job says which it sent
 //   GET  /api/weekly-target    → the weekly target in active days
 //   PUT  /api/weekly-target    → changes it (1 to 7)
 //
@@ -25,7 +30,8 @@
 //   GET  /api/sync-status   → whether a sync is running, how the last one went, and counts
 //
 // Every /api route except login and logout needs a signed session cookie. So do the two
-// /auth/coros pages. The two sync routes also accept the hourly job's x-cron-secret header.
+// /auth/coros pages. The two sync routes and the two alert hand-over routes also accept the
+// hourly job's x-cron-secret header.
 
 import express from 'express';
 import path from 'node:path';
@@ -38,6 +44,9 @@ import { createCorosClient } from './src/coros/client.js';
 import { runConnectionCheck, summarize, CHECK_SETTING } from './src/coros/check.js';
 import { createSync, loadState } from './src/sync.js';
 import { buildActivity, createActivityReader, SIMILAR_DAYS } from './src/activity.js';
+import { statusFor, replay } from './src/status.js';
+import { createAlerts } from './src/alerts.js';
+import { THRESHOLDS } from './config/thresholds.js';
 import {
   buildHome, buildCalendar, buildRecovery, resolveToday, clampTarget, addDays, DEFAULT_WEEKLY_TARGET,
   RECOVERY_DAYS, BASELINE_DAYS,
@@ -74,7 +83,28 @@ export function createApp({
     ...corosOptions.auth,
   });
   const coros = createCorosClient({ auth: corosAuth, db, fetchFn, now, ...corosOptions.client });
-  const sync = createSync({ client: coros, db, now, ...corosOptions.sync });
+  const alerts = createAlerts({ db, now, appUrl: (env.APP_URL || '').replace(/\/+$/, '') });
+
+  // The over-reaching status for a day, from what is stored. Enough history for the longest
+  // look-back: 60 days of normal range plus the 7-day average.
+  async function statusOn(day) {
+    const [activities, daily] = await Promise.all([
+      db.listActivities({ from: addDays(day, -100) }),
+      db.listDaily({ from: addDays(day, -100) }),
+    ]);
+    return statusFor(day, { activities, daily }, { inProgress: true });
+  }
+
+  // After each sync: note the status and queue an email if it has got worse.
+  const afterSync = async state => {
+    if (!state || !state.lastOkDay || (state.lastRun && state.lastRun.error)) return;
+    try {
+      await alerts.record(await statusOn(state.lastOkDay));
+    } catch (err) {
+      console.error(`Could not update the status after the sync: ${err.message}`);
+    }
+  };
+  const sync = createSync({ client: coros, db, now, onFinished: afterSync, ...corosOptions.sync });
   const activityReader = createActivityReader({ client: coros, db, now, ...corosOptions.reader });
 
   app.use((req, res, next) => {
@@ -151,6 +181,22 @@ export function createApp({
     } catch (err) { next(err); }
   });
 
+  // Alert emails are sent by the hourly job, not from here (see src/alerts.js). It collects
+  // what is waiting, sends it, and says what it sent.
+  app.get('/api/alerts/outbox', auth.requireSessionOrCron, async (req, res, next) => {
+    try {
+      res.json({ ok: true, alerts: await alerts.pending({ collecting: Boolean(req.viaCron) }) });
+    } catch (err) { next(err); }
+  });
+
+  app.post('/api/alerts/delivered', auth.requireSessionOrCron, async (req, res, next) => {
+    try {
+      const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.filter(Number.isInteger).slice(0, 20) : null;
+      if (!ids) return res.status(400).json({ ok: false, code: 'bad_request', error: 'Send the ids of the alerts that were delivered.' });
+      res.json({ ok: true, ...(await alerts.delivered(ids)) });
+    } catch (err) { next(err); }
+  });
+
   app.use('/api', auth.requireSession);
 
   app.get('/api/me', (req, res) => res.json({ ok: true }));
@@ -160,6 +206,7 @@ export function createApp({
       ok: true,
       database: await db.check(),
       coros: await corosAuth.status(),
+      alerts: await alerts.summary(),
       // Which commit is running, where the host says (Render does), to tell whether a deploy
       // has happened.
       version: /^[0-9a-f]{7,40}$/.test(env.RENDER_GIT_COMMIT || '') ? env.RENDER_GIT_COMMIT.slice(0, 7) : null,
@@ -192,6 +239,33 @@ export function createApp({
       const { today, target, lastOkAt, historyLoading } = await viewContext(req);
       const rows = await db.listActivities();
       res.json({ ok: true, ...buildCalendar(rows, { today, target }), lastOkAt, historyLoading });
+    } catch (err) { next(err); }
+  });
+
+  // The over-reaching status today, with every check behind it.
+  app.get('/api/status', async (req, res, next) => {
+    try {
+      const { today } = await viewContext(req);
+      res.json({ ok: true, ...(await statusOn(today)) });
+    } catch (err) { next(err); }
+  });
+
+  // The same rules replayed over the stored year, week by week.
+  app.get('/api/status/history', async (req, res, next) => {
+    try {
+      const { today, historyLoading } = await viewContext(req);
+      const [activities, daily] = await Promise.all([
+        db.listActivities({ from: addDays(today, -470) }),
+        db.listDaily({ from: addDays(today, -470) }),
+      ]);
+      res.json({ ok: true, today, ...replay({ activities, daily, today }), rules: THRESHOLDS, historyLoading });
+    } catch (err) { next(err); }
+  });
+
+  // Queues a test email; the hourly job sends it on its next run.
+  app.post('/api/alerts/test', async (req, res, next) => {
+    try {
+      res.status(202).json({ ok: true, ...(await alerts.queueTest()), ...(await alerts.summary()) });
     } catch (err) { next(err); }
   });
 

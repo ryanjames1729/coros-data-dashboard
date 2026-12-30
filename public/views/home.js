@@ -1,8 +1,10 @@
-// Home: this week against the target, streaks, the latest workout, and totals by sport.
+// Home: the over-reaching status, this week against the target, streaks, the latest workout,
+// and totals by sport.
 
 import {
-  api, el, formatDate, formatDay, formatDuration, formatDistance, localToday, plural, activityLink,
+  api, el, formatDate, formatDay, formatDuration, formatDistance, localToday, plural, activityLink, SignedOut,
 } from '../api.js';
+import { statusCard } from './status.js';
 
 const swatch = sport => el('span', { className: `swatch sport-${sport}`, ariaHidden: 'true' });
 
@@ -85,7 +87,14 @@ function sportCard(recent) {
 }
 
 export async function home() {
-  const data = await api(`/api/home?today=${localToday()}`);
+  // The rest of Home still shows if the status cannot be worked out.
+  const [data, status] = await Promise.all([
+    api(`/api/home?today=${localToday()}`),
+    api(`/api/status?today=${localToday()}`).catch(err => {
+      if (err instanceof SignedOut) throw err;
+      return null;
+    }),
+  ]);
 
   if (!data.hasData) {
     return [el('section', { className: 'card stack' },
@@ -97,6 +106,7 @@ export async function home() {
   }
 
   return [
+    status && status.hasData && statusCard(status),
     weekCard(data.week, data.target),
     streakTiles(data),
     latestCard(data.latest, data.today),

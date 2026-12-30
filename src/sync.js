@@ -375,7 +375,9 @@ export function describeState(state, { syncing = false, progress = null } = {}) 
 }
 
 // One sync at a time. start() returns straight away; the run carries on in the background.
-export function createSync({ client, db, now = Date.now, budget = DEFAULT_BUDGET }) {
+// onFinished(state) is called after each run that got as far as saving its state, whether or
+// not it stopped early; the server uses it to bring the over-reaching status up to date.
+export function createSync({ client, db, now = Date.now, budget = DEFAULT_BUDGET, onFinished = null }) {
   let running = null;
   let progress = null;
 
@@ -386,6 +388,7 @@ export function createSync({ client, db, now = Date.now, budget = DEFAULT_BUDGET
       if (running) return false;
       progress = { phase: 'Starting', calls: 0, budget };
       running = runSync({ client, db, now, budget, trigger, onProgress: update => { progress = update; } })
+        .then(state => (onFinished ? onFinished(state) : null))
         .catch(err => console.error('The sync stopped unexpectedly:', err.message))
         .finally(() => { running = null; progress = null; });
       return true;

@@ -451,3 +451,65 @@ th:first-child { text-align: left; }
 .chart-head { display: grid; gap: 2px; margin-bottom: 4px; }
 .readout { font-size: 0.85rem; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 2.6em; }
 .chart-plot.short { height: 140px; }
+
+/* Over-reaching status. Each level has its own shape as well as its own colour. */
+
+.level-mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  font-size: 0.85rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--surface);
+  background: var(--good);
+  border-radius: 50%;
+}
+.level-mark.yellow {
+  background: var(--warn);
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  padding-top: 7px;
+  font-size: 0.75rem;
+}
+.level-mark.red {
+  background: var(--bad);
+  border-radius: 0;
+  clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
+}
+.level-mark.large { width: 40px; height: 40px; font-size: 1.3rem; }
+.level-mark.large.yellow { padding-top: 12px; font-size: 1.05rem; }
+.level-mark.small { width: 16px; height: 16px; font-size: 0.6rem; }
+.level-mark.small.yellow { padding-top: 5px; font-size: 0.55rem; }
+
+.status-line { display: flex; align-items: center; gap: 12px; font-size: 1.05rem; }
+.status-line strong { font-size: 1.5rem; line-height: 1.1; display: block; }
+.reasons { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.reasons li { display: grid; grid-template-columns: 16px 1fr; gap: 10px; align-items: start; }
+.reasons .level-mark { margin-top: 3px; }
+.checks .checklist { margin-bottom: 8px; }
+.more-link { min-height: 44px; display: flex; align-items: center; color: var(--accent); font-weight: 600; text-decoration: none; }
+
+.strip-wrap { display: grid; gap: 4px; }
+.week-strip { display: flex; align-items: flex-end; gap: 2px; height: 64px; touch-action: pan-y; cursor: pointer; border-bottom: 1px solid var(--line); }
+.week-bar { flex: 1 1 0; min-width: 0; height: 22%; background: var(--good); border-radius: 2px 2px 0 0; }
+.week-bar.yellow { height: 60%; background: var(--warn); }
+.week-bar.red { height: 100%; background: var(--bad); }
+.week-bar.selected { outline: 2px solid var(--text); outline-offset: 1px; }
+.strip-months { display: flex; gap: 2px; height: 1.1rem; font-size: 0.68rem; color: var(--muted); }
+.strip-months span { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: visible; }
+.strip-readout { display: grid; grid-template-columns: 16px 1fr; gap: 10px; align-items: start; min-height: 2.9em; }
+.strip-readout .level-mark { margin-top: 3px; }
+
+.flagged { list-style: none; margin: 0; padding: 0; display: grid; }
+.flagged li { display: grid; grid-template-columns: 24px 1fr; gap: 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+.flagged li:first-child { border-top: 0; padding-top: 0; }
+.flagged li > div { display: grid; gap: 2px; }
+.flagged .muted { font-size: 0.88rem; }
+
+.rules { margin: 0; display: grid; gap: 2px; }
+.rules dt { font-weight: 650; margin-top: 8px; }
+.rules dt:first-child { margin-top: 0; }
+.rules dd { margin: 0; font-size: 0.92rem; }

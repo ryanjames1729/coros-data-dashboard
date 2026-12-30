@@ -11,7 +11,7 @@ after each for his go-ahead.
 - [x] M4 Home screen and consistency calendar (built and tested with made-up data; Ryan to check against the Coros app)
 - [x] M5 Activity deep-dives (built and tested with made-up data; Ryan to check two real workouts against the Coros app)
 - [x] M6 Recovery trends (built and tested with made-up data; Ryan to check against the Coros app)
-- [ ] M7 Over-reaching status and email
+- [x] M7 Over-reaching status and email
 - [ ] M8 Hardening and handover, then the Phase 4 review
 
 ## How it fits together
@@ -22,8 +22,9 @@ Coros (mcp.coros.com)
    ▼
 Node + Express on Render ── Supabase (tokens, raw responses, tidy tables)
    ▲            │
-   │            └── Gmail SMTP: email when the status gets worse
-GitHub Action (hourly): wakes Render and starts a sync
+   │
+GitHub Action (hourly): wakes Render, starts a sync, and sends any alert email that is
+   ▲                    waiting through Gmail SMTP (changed in M7, see its notes)
    ▲
 Phone or desktop browser: password, then Home / Calendar / Activity / Recovery / Settings
 ```
@@ -47,8 +48,7 @@ tool, those two files are the fix.
 | `activities` | One row per workout: sport, start, duration, distance, climb, heart rate, load |
 | `activity_laps` | Lap data for a workout, fetched the first time it is opened (M5) |
 | `daily_metrics` | Per day: resting HR, sleep, HRV, stress, steps, Coros short-term and long-term load, the ratio, recovery. One table instead of the two first planned, because every source is keyed by day |
-| `status_history` | Each day's green / yellow / red, its reasons, and whether an email went out |
-| `settings` | Weekly targets, alert address, and the sync's progress and last run (`sync_state`) |
+| `settings` | Weekly targets, the sync's progress and last run (`sync_state`), and the last status, waiting alert emails and recent status changes (`status_state`). No `status_history` table: the year's status is worked out from the stored data when asked for |
 
 **Sync budget.** An hourly sync is about 6 to 8 calls covering the last 3 days. The first
 backfill walks back 12 months in week-sized windows, at most 40 calls per run, and resumes where
@@ -64,7 +64,7 @@ Secrets go straight into Render and GitHub, never into chat or the repository.
 | M1 | A Supabase project (run `supabase/schema.sql` in its SQL editor) and a Render web service on this repo. Render variables: `DASHBOARD_PASSWORD`, `SESSION_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `APP_URL` |
 | M2 | Render variable `TOKEN_KEY` (encrypts the Coros tokens). Then sign in to Coros from the app |
 | M3 | `CRON_SECRET` on Render and as a GitHub repository secret |
-| M7 | A Gmail app password. Render variables: `SMTP_USER`, `SMTP_PASS`, `ALERT_TO` |
+| M7 | A Gmail app password. GitHub repository secrets: `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_TO` (not Render variables; see M7's notes) |
 
 ## Milestones
 
@@ -249,6 +249,30 @@ current every hour.
   can compare them with how those weeks felt and the thresholds can be adjusted once. Ryan:
   acceptance check 6.
 - **Routing:** sonnet, medium effort, main thread
+- **As built (2026-12-30):** 7 new files and 11 edited, against 9 planned: double the plan. The rules are built
+  as in the table. What differs from the plan:
+  - **The email is sent by the hourly GitHub job, not from Render.** Render's free web
+    services block the mail ports. The dashboard decides when an email is due and writes it;
+    the job collects it, sends it through Gmail and reports back
+    (`.github/scripts/send_alerts.py` in place of `src/mailer.js`). The Gmail settings are
+    GitHub repository secrets, the same three names Ryan's other apps use.
+  - A test email therefore goes out with the next hourly run, or at once when the job is run
+    by hand.
+  - `CRON_SECRET` now also guards the text of waiting emails. Nothing about an email is
+    printed in the job's public log.
+  - No `status_history` table and no schema change. The last status and the waiting emails
+    are one `settings` entry; the replay works the year out from the stored data.
+  - *This week's training time* is the last 7 days against the average of the four 7-day
+    periods before them, so the check does not reset every Monday. It needs five weeks of
+    history and ignores small totals.
+  - The load ratio uses Coros's latest figure if it is at most 3 days old.
+  - The first status ever recorded counts as coming from green, so a first status of yellow
+    or red sends an email. If the status gets worse twice in one day, the second change is
+    emailed the next day if it still holds.
+  - The replay is a screen (**How the last 12 months look** on the Home card) instead of a
+    one-off report, so it can be looked at again after a threshold changes.
+  - Checked with made-up data in a phone-sized browser, and the email script end to end
+    against a local mail server. Not yet run against Gmail or on GitHub: that is Ryan's check.
 
 ### M8 Hardening and handover
 

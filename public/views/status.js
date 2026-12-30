@@ -1,0 +1,171 @@
+// The over-reaching status: the card on Home, and the screen that replays the rules over the
+// stored year so the thresholds can be checked against how those weeks felt.
+
+import { api, el, formatDay, localToday, plural } from '../api.js';
+
+const LEVELS = {
+  green:  { word: 'Green',  glyph: '✓', headline: 'No warning signs.' },
+  yellow: { word: 'Yellow', glyph: '!', headline: 'Something to watch.' },
+  red:    { word: 'Red',    glyph: '!', headline: 'Time to ease off.' },
+};
+const TONE = { ok: 'good', yellow: 'warn', red: 'bad', unknown: '' };
+const STATE_WORD = { ok: 'fine', yellow: 'yellow', red: 'red', unknown: 'no data' };
+
+// Each level has its own shape as well as its own colour.
+export const levelMark = (level, size = '') => el('span', {
+  className: `level-mark ${level} ${size}`.trim(), ariaHidden: 'true',
+}, LEVELS[level].glyph);
+
+// Some check texts start with their own name, which the list already shows.
+const withoutName = check => {
+  const text = check.text.startsWith(`${check.name}: `) ? check.text.slice(check.name.length + 2) : check.text;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
+const shortDay = day => formatDay(day, { month: 'short', day: 'numeric' });
+
+// ── Home card ───────────────────────────────────────────────────────────────
+
+export function statusCard(status) {
+  const level = LEVELS[status.level];
+  const counted = status.checks.filter(check => check.state !== 'unknown').length;
+
+  const checks = el('details', { className: 'checks' },
+    el('summary', {}, `All ${status.checks.length} checks`),
+    el('ul', { className: 'checklist compact' }, status.checks.map(check => el('li', {},
+      el('span', { className: `dot ${TONE[check.state]}` }),
+      el('div', {},
+        el('strong', {}, `${check.name}: ${STATE_WORD[check.state]}`),
+        el('span', { className: 'muted' }, withoutName(check)))))),
+    counted < status.checks.length && el('p', { className: 'muted small' },
+      'A check with no data never raises the status.'));
+
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Training status'),
+    el('p', { className: 'status-line' },
+      levelMark(status.level, 'large'),
+      el('span', {}, el('strong', {}, level.word), el('span', { className: 'muted' }, ` ${level.headline}`))),
+    status.reasons.length > 0 && el('ul', { className: 'reasons' },
+      status.reasons.map(reason => el('li', {}, levelMark(reason.state, 'small'), el('span', {}, reason.text)))),
+    status.because && el('p', {}, status.because),
+    checks,
+    el('a', { className: 'more-link', href: '#/status' }, 'How the last 12 months look ›'));
+}
+
+// ── The year, week by week ──────────────────────────────────────────────────
+
+const weekSummary = week => {
+  const parts = [];
+  if (week.days.red > 0) parts.push(`red on ${plural(week.days.red, 'day')}`);
+  if (week.days.yellow > 0) parts.push(`yellow on ${plural(week.days.yellow, 'day')}`);
+  return parts.length > 0 ? parts.join(', ') : 'green all week';
+};
+const weekReasons = week => week.reasons.map(reason => `${reason.name} (${plural(reason.days, 'day')})`).join(' · ');
+
+function yearCard(history) {
+  const weeks = [...history.weeks].reverse();   // oldest on the left
+  const readout = el('p', { className: 'strip-readout', ariaLive: 'polite' });
+  const bars = weeks.map(week => el('div', { className: `week-bar ${week.level}` }));
+  const strip = el('div', {
+    className: 'week-strip', role: 'img',
+    ariaLabel: `Status of each of the last ${weeks.length} weeks: ${history.totals.green} green, `
+      + `${history.totals.yellow} yellow, ${history.totals.red} red. The list below names the yellow and red weeks.`,
+  }, bars);
+
+  let selected = -1;
+  const select = index => {
+    if (index === selected || index < 0 || index >= weeks.length) return;
+    if (selected >= 0) bars[selected].classList.remove('selected');
+    selected = index;
+    bars[index].classList.add('selected');
+    const week = weeks[index];
+    const reasons = weekReasons(week);
+    readout.replaceChildren(
+      levelMark(week.level, 'small'),
+      el('span', {},
+        el('strong', {}, `Week of ${shortDay(week.start)}: `),
+        `${weekSummary(week)}.${reasons ? ` ${reasons}` : ''}`));
+  };
+  const point = event => {
+    const box = strip.getBoundingClientRect();
+    select(Math.min(weeks.length - 1, Math.max(0, Math.floor(((event.clientX - box.left) / box.width) * weeks.length))));
+  };
+  strip.addEventListener('pointerdown', point);
+  strip.addEventListener('pointermove', point);
+  select(weeks.length - 1);
+
+  // A label under the first week of each month, where there is room for it.
+  let lastMonth = null;
+  const months = el('div', { className: 'strip-months', ariaHidden: 'true' }, weeks.map((week, index) => {
+    const month = week.start.slice(0, 7);
+    const show = month !== lastMonth && index > 0 && index < weeks.length - 3;
+    lastMonth = month;
+    return el('span', {}, show ? formatDay(week.start, { month: 'short' }) : '');
+  }));
+
+  const key = el('ul', { className: 'legend' }, ['green', 'yellow', 'red'].map(level => el('li', {},
+    levelMark(level, 'small'), `${LEVELS[level].word}: ${plural(history.totals[level], 'week')}`)));
+
+  return el('section', { className: 'card stack' },
+    el('h2', {}, `The last ${plural(weeks.length, 'week')}`),
+    key,
+    el('div', { className: 'strip-wrap' }, strip, months),
+    readout,
+    el('p', { className: 'muted small' },
+      'One bar per week, Monday to Sunday, taking the worst day of the week. Taller means worse. '
+      + 'Touch a bar to see that week.'
+      + (history.historyLoading ? ' Older history is still loading.' : '')));
+}
+
+function flaggedCard(history) {
+  const flagged = history.weeks.filter(week => week.level !== 'green');
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Yellow and red weeks'),
+    flagged.length === 0
+      ? el('p', { className: 'muted' }, 'No yellow or red weeks in the stored history.')
+      : el('ul', { className: 'flagged' }, flagged.map(week => el('li', {},
+        levelMark(week.level),
+        el('div', {},
+          el('strong', {}, `Week of ${shortDay(week.start)}`),
+          el('span', {}, weekSummary(week).replace(/^./, letter => letter.toUpperCase())),
+          el('span', { className: 'muted' }, weekReasons(week)))))),
+    flagged.length > 0 && el('p', { className: 'muted small' },
+      'Compare these with how those weeks felt. If weeks that felt fine are flagged, or hard weeks '
+      + 'are missing, the numbers below are the ones to change.'));
+}
+
+function rulesCard(rules) {
+  const hours = rules.sleep.shortNightMin / 60;
+  const rows = [
+    ['Load ratio', `Coros's 7-day load divided by its 6-week load. Yellow above ${rules.loadRatio.yellow}, red above ${rules.loadRatio.red}.`],
+    ['Training time', `The last 7 days against the average of the four weeks before, overall and for each sport. `
+      + `Yellow at ${rules.trainingTime.yellowPct}% higher, red at ${rules.trainingTime.redPct}% higher.`],
+    ['HRV', 'Yellow when the 7-day average is below your normal range.'],
+    ['Resting heart rate', 'Yellow when the 7-day average is above your normal range.'],
+    ['Sleep', `Yellow when ${rules.sleep.shortNights} of the last ${rules.sleep.nights} nights were under ${hours} hours.`],
+    ['Rest days', `Yellow after ${rules.noRestDays.yellow} active days in a row.`],
+    ['Climbing', `Yellow after climbing ${rules.climbingDays.yellow} days in a row.`],
+  ];
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'The rules'),
+    el('dl', { className: 'rules' }, rows.flatMap(([name, text]) => [el('dt', {}, name), el('dd', { className: 'muted' }, text)])),
+    el('p', {}, 'The day is ', el('strong', {}, 'red'),
+      ' when a load check is red, when a load check is flagged while HRV, resting heart rate or sleep is too, '
+      + 'or when all three of those are flagged at once. It is ', el('strong', {}, 'yellow'),
+      ' when anything else is flagged.'),
+    el('p', { className: 'muted small' },
+      'Every number is in config/thresholds.js. This is a guide worked out from your own numbers, not medical advice.'));
+}
+
+export async function status({ back }) {
+  const backButton = el('button', { type: 'button', className: 'button quiet back' }, '‹ Back');
+  backButton.addEventListener('click', back);
+  const history = await api(`/api/status/history?today=${localToday()}`);
+
+  if (history.weeks.length === 0) {
+    return [backButton, el('section', { className: 'card stack' },
+      el('h2', {}, 'Nothing to replay yet'),
+      el('p', { className: 'muted' }, 'The status is worked out from synced data. Run the first sync from Settings.'))];
+  }
+  return [backButton, yearCard(history), flaggedCard(history), rulesCard(history.rules)];
+}
