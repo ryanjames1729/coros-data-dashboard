@@ -1,0 +1,248 @@
+// One workout: its figures, laps (pace and heart rate, charted and as a table), heart-rate
+// drift, and how it compares with similar past workouts.
+//
+// The server sends metres, seconds and beats per minute; this screen shows miles or
+// kilometres to suit the device.
+
+import {
+  api, el, formatDay, formatClock, formatDistance, formatLapDistance, formatElevation, formatPace, formatSpeed,
+  paceSeconds, speedValue, speedUnit, distanceUnit, plural, activityLink,
+} from '../api.js';
+import { lineChart } from '../charts.js';
+
+// Cyclists think in speed; everyone else on the move thinks in pace.
+const measureFor = sport => (sport === 'bike'
+  ? {
+    name: 'Speed', column: 'Speed', format: formatSpeed, value: speedValue, reverse: false,
+    tick: value => value.toFixed(0), unit: speedUnit, faster: (mine, usual) => mine > usual,
+    difference: (mine, usual) => `${Math.abs(speedValue(mine) - speedValue(usual)).toFixed(1)} ${speedUnit}`,
+  }
+  : {
+    name: 'Pace', column: 'Pace', format: formatPace, value: paceSeconds, reverse: true,
+    tick: value => formatClock(value), unit: `min/${distanceUnit}`, faster: (mine, usual) => mine > usual,
+    difference: (mine, usual) => `${formatClock(Math.abs(paceSeconds(mine) - paceSeconds(usual)))} /${distanceUnit}`,
+  });
+
+const startTime = startTs => (startTs
+  ? new Date(startTs * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  : null);
+
+function figure(label, value) {
+  return value ? [el('dt', {}, label), el('dd', {}, value)] : null;
+}
+
+function summaryCard({ activity, more, notice }, measure) {
+  const figures = [
+    figure('Distance', formatDistance(activity.distanceM)),
+    figure('Time', formatClock(activity.durationS)),
+    figure(measure.name, measure.format(activity.speedMps)),
+    figure('Avg heart rate', activity.avgHr && `${activity.avgHr} bpm`),
+    figure('Max heart rate', activity.maxHr && `${activity.maxHr} bpm`),
+    figure('Climb', activity.elevGainM > 0 && formatElevation(activity.elevGainM)),
+    figure('Calories', activity.calories && `${activity.calories.toLocaleString()} kcal`),
+    figure('Training load', activity.load && String(activity.load)),
+  ].filter(Boolean);
+
+  const effect = [
+    activity.aerobicTe !== null && `Aerobic effect ${activity.aerobicTe}`,
+    activity.anaerobicTe !== null && `Anaerobic effect ${activity.anaerobicTe}`,
+    activity.trainingFocus && `Focus: ${activity.trainingFocus}`,
+  ].filter(Boolean).join(' · ');
+
+  return el('section', { className: 'card stack' },
+    el('div', { className: 'activity-head' },
+      el('span', { className: `swatch sport-${activity.sport}`, ariaHidden: 'true' }),
+      el('div', {},
+        el('h2', {}, activity.title),
+        el('p', { className: 'muted' },
+          [formatDay(activity.day, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }),
+            startTime(activity.startTs), activity.sportName].filter(Boolean).join(' · ')))),
+    el('dl', { className: 'figures' }, figures.map(([dt, dd]) => el('div', {}, dt, dd))),
+    effect && el('p', { className: 'muted small' }, effect),
+    more.length > 0 && el('details', {},
+      el('summary', {}, `${plural(more.length, 'more figure')} from Coros`),
+      el('ul', { className: 'counts' }, more.map(({ label, value }) => el('li', {}, el('span', {}, label), el('span', {}, value)))),
+      el('p', { className: 'muted small' }, 'Shown as Coros reports them.')),
+    notice && el('p', { className: 'muted small', role: 'status' }, notice.message));
+}
+
+function lapCharts(page, measure) {
+  const { laps, activity } = page;
+  const labels = laps.map(lap => String(lap.lap));
+  const title = index => [`Lap ${laps[index].lap}`, formatLapDistance(laps[index].distanceM), formatClock(laps[index].timeS)]
+    .filter(Boolean).join(' · ');
+  const charts = [];
+
+  const speeds = laps.map(lap => measure.value(lap.speedMps));
+  if (speeds.filter(value => value !== null).length >= 2) {
+    const average = measure.value(activity.speedMps);
+    charts.push(el('div', { className: 'stack tight' },
+      el('h3', {}, `${measure.name} by lap`, el('span', { className: 'muted unit' }, ` ${measure.unit}${measure.reverse ? ', faster is higher' : ''}`)),
+      lineChart({
+        name: measure.name, labels, values: speeds, reverse: measure.reverse,
+        colourVar: `--sport-${activity.sport}`,
+        formatTick: measure.tick,
+        formatValue: value => (measure.reverse ? `${formatClock(value)} /${distanceUnit}` : `${value.toFixed(1)} ${speedUnit}`),
+        tooltipTitle: title,
+        reference: average ? { value: average, label: `Average ${measure.format(activity.speedMps)}` } : null,
+        summary: `${measure.name} for each of ${laps.length} laps. Average ${measure.format(activity.speedMps) || 'not known'}. The lap table below has every value.`,
+      })));
+  }
+
+  const rates = laps.map(lap => lap.avgHr);
+  if (rates.filter(value => value !== null).length >= 2) {
+    charts.push(el('div', { className: 'stack tight' },
+      el('h3', {}, 'Heart rate by lap', el('span', { className: 'muted unit' }, ' bpm')),
+      lineChart({
+        name: 'Heart rate', labels, values: rates,
+        colourVar: `--sport-${activity.sport}`,
+        formatTick: value => String(Math.round(value)),
+        formatValue: value => `${Math.round(value)} bpm`,
+        tooltipTitle: title,
+        xTitle: 'Lap',
+        reference: activity.avgHr ? { value: activity.avgHr, label: `Average ${activity.avgHr} bpm` } : null,
+        summary: `Average heart rate for each of ${laps.length} laps. Overall average ${activity.avgHr || 'not known'} beats per minute. The lap table below has every value.`,
+      })));
+  }
+  return charts;
+}
+
+function lapTable(laps, measure) {
+  const climbs = laps.some(lap => lap.elevGainM !== null);
+  const cell = (value, className = '') => el('td', { className }, value ?? '–');
+  return el('div', { className: 'table-scroll' },
+    el('table', { className: 'laps' },
+      el('thead', {}, el('tr', {},
+        el('th', { scope: 'col' }, 'Lap'), el('th', { scope: 'col' }, 'Dist'), el('th', { scope: 'col' }, 'Time'),
+        el('th', { scope: 'col' }, measure.column), el('th', { scope: 'col' }, 'HR'),
+        climbs && el('th', { scope: 'col' }, 'Climb'))),
+      el('tbody', {}, laps.map(lap => el('tr', {},
+        el('th', { scope: 'row' }, String(lap.lap)),
+        cell(formatLapDistance(lap.distanceM)?.replace(/ \D+$/, '')),
+        cell(formatClock(lap.timeS)),
+        cell(measure.format(lap.speedMps)?.replace(/ \D+$/, '')),
+        cell(lap.avgHr && String(lap.avgHr)),
+        climbs && cell(lap.elevGainM === null ? null : formatElevation(lap.elevGainM).replace(/ \D+$/, '')))))));
+}
+
+function lapsCard(page, measure) {
+  const { laps, hasLaps } = page;
+  if (laps.length === 0) {
+    return el('section', { className: 'card stack' },
+      el('h2', {}, 'Laps'),
+      el('p', { className: 'muted' }, hasLaps
+        ? 'Coros recorded no laps for this workout.'
+        : 'The laps for this workout have not been fetched from Coros yet.'));
+  }
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Laps'),
+    lapCharts(page, measure),
+    el('p', { className: 'muted small' },
+      `Distance in ${distanceUnit}, ${measure.column.toLowerCase()} in ${measure.unit}, climb in ${distanceUnit === 'mi' ? 'feet' : 'metres'}.`),
+    lapTable(laps, measure));
+}
+
+const DRIFT_NEEDS = {
+  no_laps: 'Drift needs laps, and this workout has none.',
+  too_few_laps: 'Drift needs at least 4 laps to compare the two halves.',
+  missing_values: 'Drift needs distance and heart rate on every lap.',
+};
+
+function driftCard({ drift }, measure) {
+  if (drift.pct === null) {
+    return el('section', { className: 'card stack' },
+      el('h2', {}, 'Heart-rate drift'),
+      el('p', { className: 'muted' }, DRIFT_NEEDS[drift.reason] || DRIFT_NEEDS.no_laps));
+  }
+  const size = Math.abs(drift.pct).toFixed(1);
+  let headline;
+  if (Math.abs(drift.pct) < 0.05) headline = 'You covered the same distance per heartbeat in both halves.';
+  else if (drift.pct > 0) headline = `You covered ${size}% less distance per heartbeat in the second half than in the first.`;
+  else headline = `You covered ${size}% more distance per heartbeat in the second half than in the first.`;
+
+  const half = (label, part) => el('li', {}, el('span', {}, label),
+    el('span', {}, `${measure.format(part.speedMps)} at ${part.avgHr} bpm`));
+
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Heart-rate drift'),
+    el('p', { className: 'hero drift' },
+      el('strong', {}, `${drift.pct > 0 ? '+' : (drift.pct < 0 ? '−' : '')}${size}%`)),
+    el('p', {}, headline),
+    el('ul', { className: 'counts' }, half('First half', drift.first), half('Second half', drift.second)),
+    el('p', { className: 'muted small' },
+      'On a steady effort, under about 5% is usually read as holding up well; more suggests the effort got harder to hold '
+      + '(fatigue, heat, fuelling). Hills, stops and intervals move this number too, so it says most about steady sessions.'));
+}
+
+function similarCard({ activity, similar }, measure) {
+  const what = activity.sportName.toLowerCase();
+  const basis = similar.basis === 'distance' ? 'distance' : 'time';
+  const intro = `Earlier ${what} workouts within 15% of this ${basis}, from the 12 months before.`;
+  if (similar.items.length === 0) {
+    return el('section', { className: 'card stack' },
+      el('h2', {}, 'Similar workouts'),
+      el('p', { className: 'muted' }, `Nothing to compare with yet: no earlier ${what} workouts within 15% of this ${basis} in the 12 months before.`));
+  }
+
+  const c = similar.comparison;
+  const lines = [];
+  if (c.speedMps && c.usualSpeedMps) {
+    const same = measure.format(c.speedMps) === measure.format(c.usualSpeedMps);
+    lines.push(['This workout', measure.format(c.speedMps), 'Usual', measure.format(c.usualSpeedMps),
+      same ? 'the same' : `${measure.difference(c.speedMps, c.usualSpeedMps)} ${measure.faster(c.speedMps, c.usualSpeedMps) ? 'faster' : 'slower'}`,
+      measure.name]);
+  }
+  if (c.avgHr && c.usualAvgHr) {
+    const gap = c.avgHr - c.usualAvgHr;
+    lines.push(['This workout', `${c.avgHr} bpm`, 'Usual', `${c.usualAvgHr} bpm`,
+      gap === 0 ? 'the same' : `${Math.abs(gap)} bpm ${gap > 0 ? 'higher' : 'lower'}`, 'Avg HR']);
+  }
+  if (c.load && c.usualLoad) {
+    const gap = c.load - c.usualLoad;
+    lines.push(['This workout', String(c.load), 'Usual', String(c.usualLoad),
+      gap === 0 ? 'the same' : `${Math.abs(gap)} ${gap > 0 ? 'higher' : 'lower'}`, 'Load']);
+  }
+
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Similar workouts'),
+    el('p', { className: 'muted small' }, `${intro} "Usual" is the average of the ${similar.items.length === 1 ? 'one' : similar.items.length} listed.`),
+    lines.length > 0 && el('table', { className: 'compare' },
+      el('thead', {}, el('tr', {},
+        el('td', {}), el('th', { scope: 'col' }, 'This one'), el('th', { scope: 'col' }, 'Usual'), el('th', { scope: 'col' }, 'Difference'))),
+      el('tbody', {}, lines.map(([, mine, , usual, difference, label]) => el('tr', {},
+        el('th', { scope: 'row' }, label), el('td', {}, mine), el('td', {}, usual), el('td', {}, difference))))),
+    el('ul', { className: 'activities' }, similar.items.map(item => el('li', {},
+      activityLink({ ...item, sportName: measure.format(item.distanceM && item.durationS ? item.distanceM / item.durationS : null) },
+        formatDay(item.day, { month: 'short', day: 'numeric', year: 'numeric' }))))));
+}
+
+export async function activity(id, { back }) {
+  const backButton = el('button', { type: 'button', className: 'button quiet back' }, '‹ Back');
+  backButton.addEventListener('click', back);
+
+  if (!/^\d+$/.test(id || '')) {
+    return [backButton, el('section', { className: 'card stack' },
+      el('h2', {}, 'No such workout'),
+      el('p', { className: 'muted' }, 'Open a workout from Home or the Calendar.'))];
+  }
+
+  let page;
+  try {
+    page = await api(`/api/activities/${id}`);
+  } catch (err) {
+    if (err.constructor.name === 'SignedOut') throw err;
+    return [backButton, el('section', { className: 'card stack' },
+      el('h2', {}, 'This workout could not be shown'),
+      el('p', { className: 'error' }, err.message))];
+  }
+
+  const measure = measureFor(page.activity.sport);
+  const moving = page.activity.distanceM > 0;
+  return [
+    backButton,
+    summaryCard(page, measure),
+    lapsCard(page, measure),
+    moving && driftCard(page, measure),
+    similarCard(page, measure),
+  ].filter(Boolean);
+}

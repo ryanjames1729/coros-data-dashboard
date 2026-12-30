@@ -155,6 +155,30 @@ and once for dark). They were chosen as a set that any two can be told apart wit
 forms of colour blindness and that stands out from the card background, so change them as a
 set, not one at a time.
 
+## Workout pages
+
+Tap a workout on Home or in the Calendar to open it. The page shows its figures, pace (speed
+for cycling) and heart rate by lap as two charts and a table, heart-rate drift, and the most
+recent similar workouts.
+
+- **Laps** are fetched from Coros the first time a workout is opened and then kept, so the
+  first visit takes a moment longer. This needs the `activity_laps` table: run
+  [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor once more after
+  updating (it is safe to run again; it only adds what is missing).
+- **Heart-rate drift** compares the distance covered per heartbeat in the first half of the
+  session (by time) with the second half. +5% means 5% less distance per heartbeat in the
+  second half. It needs at least 4 laps, each with distance and heart rate. Hills, stops and
+  intervals move the number, so it says most about steady sessions.
+- **Similar workouts** are earlier workouts of the same Coros sport within 15% of the distance
+  (or of the time, for sports without distance) from the twelve months before, newest five.
+  "Usual" is their average.
+- Units follow the device's region: miles, minutes per mile and feet in the US and UK;
+  kilometres and metres elsewhere. Extra figures under "more figures from Coros" are shown as
+  Coros reports them.
+
+The logic is in [`src/activity.js`](src/activity.js); the charts use
+[Chart.js](https://www.chartjs.org/) (MIT licence), served from the app's own copy.
+
 ## Running it locally
 
 Needs Node 22.

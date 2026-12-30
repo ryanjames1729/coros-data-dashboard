@@ -5,6 +5,7 @@ import { api, el, SignedOut } from './api.js';
 import { home } from './views/home.js';
 import { calendar } from './views/calendar.js';
 import { settings } from './views/settings.js';
+import { activity } from './views/activity.js';
 
 const $ = selector => document.querySelector(selector);
 
@@ -63,28 +64,45 @@ const screens = {
   calendar: { title: 'Calendar', render: calendar },
   recovery: { title: 'Recovery', render: notBuilt('The recovery trends screen', 'M6') },
   settings: { title: 'Settings', render: () => settings({ signOut, rerender: route }) },
+  // Reached from a workout on Home or Calendar (#/activity/<id>), not from a tab.
+  activity: { title: 'Workout', tab: false, render: id => activity(id, { back }) },
 };
 
 let routeCount = 0;
+let screensShown = 0;
+let shownHash = null;
+
+// Back from a workout: to the screen it was opened from, or the calendar if it was opened directly.
+function back() {
+  if (screensShown > 1) history.back();
+  else location.hash = '#/calendar';
+}
 
 async function route() {
   if (appScreen.hidden) return;
-  const name = location.hash.replace(/^#\//, '') || 'home';
-  const screen = screens[name] || screens.home;
+  const [name = 'home', detail] = location.hash.replace(/^#\//, '').split('/');
   const current = screens[name] ? name : 'home';
+  const screen = screens[current];
   const turn = ++routeCount;
 
   $('#title').textContent = screen.title;
   document.title = `${screen.title} · Training`;
-  for (const link of document.querySelectorAll('.tabs a')) {
-    if (link.dataset.view === current) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
+  if (screen.tab !== false) {   // a workout page leaves the tab it was opened from marked
+    for (const link of document.querySelectorAll('.tabs a')) {
+      if (link.dataset.view === current) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
   }
 
   try {
-    const nodes = await screen.render();
+    const nodes = await screen.render(detail);
     if (turn !== routeCount) return;   // the user moved on while this screen was loading
     view.replaceChildren(...nodes);
+    if (location.hash !== shownHash) {   // a new screen, not the same one refreshing itself
+      shownHash = location.hash;
+      screensShown += 1;
+      window.scrollTo(0, 0);
+    }
   } catch (err) {
     if (err instanceof SignedOut || turn !== routeCount) return;
     view.replaceChildren(el('section', { className: 'card stack' },

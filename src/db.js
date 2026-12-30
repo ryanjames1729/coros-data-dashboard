@@ -17,6 +17,8 @@
 //   activitiesNeedingSummary(n)  newest activities whose summary has not been fetched
 //   saveActivitySummary(id, patch) / noteSummaryFailure(id)
 //   listActivities({ from })     stored activities from that day on, oldest first
+//   getActivity(id)              one activity with everything stored about it, or null
+//   getLaps(id) / saveLaps(id, data)   an activity's lap response, kept whole
 //   upsertDaily(rows)            add or refresh per-day values; only the given columns change
 //   stats()                      counts for the Settings screen
 //
@@ -84,6 +86,9 @@ export function createUnavailableDb(message) {
     saveActivitySummary: fail,
     noteSummaryFailure: fail,
     listActivities: fail,
+    getActivity: fail,
+    getLaps: fail,
+    saveLaps: fail,
     upsertDaily: fail,
     stats: fail,
   };
@@ -94,6 +99,7 @@ export function createMemoryDb() {
   let connection = null;
   const rawResponses = [];
   const activities = new Map();   // label_id -> row
+  const laps = new Map();         // label_id -> lap response
   const daily = new Map();        // day -> row
 
   return {
@@ -146,6 +152,7 @@ export function createMemoryDb() {
       for (const [id, row] of activities) {
         if (row.local_date >= start && row.local_date <= end && !keepIds.includes(id)) {
           activities.delete(id);
+          laps.delete(id);
           removed += 1;
         }
       }
@@ -169,6 +176,16 @@ export function createMemoryDb() {
     async listActivities({ from = '0000-00-00' } = {}) {
       return [...activities.values()].filter(row => row.local_date >= from)
         .sort((a, b) => -newestFirst(a, b)).map(row => ({ ...row }));
+    },
+
+    async getActivity(labelId) {
+      return activities.has(labelId) ? structuredClone(activities.get(labelId)) : null;
+    },
+    async getLaps(labelId) {
+      return laps.has(labelId) ? structuredClone(laps.get(labelId)) : null;
+    },
+    async saveLaps(labelId, data) {
+      laps.set(labelId, structuredClone(data));
     },
 
     async upsertDaily(rows) {
@@ -255,7 +272,7 @@ export function createSupabaseDb(client) {
       try {
         const tables = [
           ['settings', 'key'], ['coros_connection', 'id'], ['raw_responses', 'keep'],
-          ['activities', 'label_id'], ['daily_metrics', 'day'],
+          ['activities', 'label_id'], ['daily_metrics', 'day'], ['activity_laps', 'label_id'],
         ];
         for (const [table, column] of tables) {
           const { error } = await client.from(table).select(column).limit(1);
@@ -353,6 +370,19 @@ export function createSupabaseDb(client) {
         'label_id, sport_type, sport_name, local_date, start_ts, duration_s, distance_m, avg_hr, calories, location, '
         + 'training_load, elev_gain_m',
         ['local_date', 'start_ts', 'label_id'], query => query.gte('local_date', from));
+    },
+
+    async getActivity(labelId) {
+      return done(await client.from('activities').select('*').eq('label_id', labelId).maybeSingle(), 'read an activity');
+    },
+    async getLaps(labelId) {
+      const row = done(await client.from('activity_laps').select('data').eq('label_id', labelId).maybeSingle(),
+        'read laps');
+      return row ? row.data : null;
+    },
+    async saveLaps(labelId, data) {
+      done(await client.from('activity_laps')
+        .upsert({ label_id: labelId, data, fetched_at: new Date().toISOString() }, { onConflict: 'label_id' }), 'save laps');
     },
 
     async stats() {

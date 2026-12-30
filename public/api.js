@@ -63,6 +63,34 @@ export function formatDistance(metres) {
   return `${value.toFixed(value >= 100 ? 0 : 1)} ${useMiles ? 'mi' : 'km'}`;
 }
 
+export const distanceUnit = useMiles ? 'mi' : 'km';
+const unitMetres = useMiles ? 1609.344 : 1000;
+
+// Distance to two places, for laps: "0.62 mi".
+export const formatLapDistance = metres =>
+  (metres === null || metres === undefined ? null : `${(metres / unitMetres).toFixed(2)} ${distanceUnit}`);
+
+// 3725 → "1:02:05", 307.4 → "5:07". For times where seconds matter.
+export function formatClock(seconds) {
+  if (seconds === null || seconds === undefined) return null;
+  const whole = Math.round(seconds);
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  return hours > 0 ? `${hours}:${two(minutes)}:${two(whole % 60)}` : `${minutes}:${two(whole % 60)}`;
+}
+
+// Speed in metres a second → seconds for one mile or kilometre; and the other way round.
+export const paceSeconds = speedMps => (speedMps > 0 ? unitMetres / speedMps : null);
+export const formatPace = speedMps => (speedMps > 0 ? `${formatClock(paceSeconds(speedMps))} /${distanceUnit}` : null);
+export const speedUnit = useMiles ? 'mph' : 'km/h';
+export const speedValue = speedMps => (speedMps > 0 ? (speedMps * 3600) / unitMetres : null);
+export const formatSpeed = speedMps => (speedMps > 0 ? `${speedValue(speedMps).toFixed(1)} ${speedUnit}` : null);
+
+// Climb and descent: feet alongside miles, metres alongside kilometres.
+export const formatElevation = metres => (metres === null || metres === undefined
+  ? null
+  : `${Math.round(useMiles ? metres * 3.28084 : metres).toLocaleString()} ${useMiles ? 'ft' : 'm'}`);
+
 export const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
 // One line of facts about an activity: "Cycling · 1h 34m · 21.0 mi · 138 bpm · load 169".
@@ -73,3 +101,11 @@ export const activityFacts = activity => [
   activity.avgHr && `${activity.avgHr} bpm`,
   activity.load && `load ${activity.load}`,
 ].filter(Boolean).join(' · ');
+
+// An activity as a row that opens its page: coloured dot, title, a line of facts.
+export const activityLink = (activity, lead = null) => el('a', { className: 'activity', href: `#/activity/${activity.id}` },
+  el('span', { className: `swatch sport-${activity.sport}`, ariaHidden: 'true' }),
+  el('div', {},
+    el('strong', {}, activity.title),
+    el('span', { className: 'muted' }, [lead, activityFacts(activity)].filter(Boolean).join(' · '))),
+  el('span', { className: 'chevron', ariaHidden: 'true' }, '›'));

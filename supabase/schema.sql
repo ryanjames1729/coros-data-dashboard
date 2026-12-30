@@ -134,3 +134,13 @@ create table if not exists daily_metrics (
 );
 
 alter table daily_metrics enable row level security;
+
+-- An activity's laps, exactly as Coros sent them, fetched the first time it is opened.
+-- Deleting an activity removes its laps.
+create table if not exists activity_laps (
+  label_id   text primary key references activities (label_id) on delete cascade,
+  data       jsonb not null,
+  fetched_at timestamptz not null default now()
+);
+
+alter table activity_laps enable row level security;

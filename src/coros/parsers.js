@@ -178,6 +178,23 @@ export function parseActivitySummary(text) {
   };
 }
 
+// ── One activity's laps (queryActivityLapData) ──────────────────────────────
+
+// This one arrives as data, not prose. It is kept whole, so the laps can be read again later
+// without asking Coros; src/activity.js picks out what the screen shows.
+export function parseLapData(text) {
+  let data;
+  try {
+    data = JSON.parse(unwrap(text));
+  } catch {
+    throw new ParseError('lap data', 'it is not in the data format expected');
+  }
+  if (!data || typeof data !== 'object' || !Array.isArray(data.lapGroups)) {
+    throw new ParseError('lap data', 'it has no list of lap groups');
+  }
+  return data;
+}
+
 // ── Daily health (queryDailyHealthData) ─────────────────────────────────────
 
 // → { restingHr, days: [...] }. restingHr is Coros's current resting heart rate, given once

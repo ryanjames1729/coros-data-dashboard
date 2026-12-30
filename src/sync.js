@@ -91,7 +91,21 @@ class BudgetSpent extends Error {}
 // A problem with one response (Coros refused that call, or its format was not recognised).
 // The rest of the run can carry on. Anything else (no connection, the sign-in lapsed, the
 // database is down) stops the run.
-const isResponseProblem = err => err instanceof ParseError
+// What a parsed activity summary sets on the stored activity.
+export const summaryPatch = summary => ({
+  training_load: summary.trainingLoad,
+  elev_gain_m: summary.elevGainM,
+  elev_loss_m: summary.elevLossM,
+  aerobic_te: summary.aerobicTe,
+  anaerobic_te: summary.anaerobicTe,
+  training_focus: summary.trainingFocus,
+  max_hr: summary.maxHr,
+  summary: summary.fields,
+});
+
+// A problem with one answer (Coros refused it, or it was not in the expected format), as
+// opposed to a problem with the connection, which ends the run.
+export const isResponseProblem = err => err instanceof ParseError
   || (err instanceof CorosToolError && !/rate.?limit|too many requests|limit exceeded|try again later/i.test(err.message));
 
 function freshState() {
@@ -262,16 +276,7 @@ export async function runSync({
         for (const { label_id: labelId, sport_type: sportType } of waiting) {
           try {
             const summary = parseActivitySummary(await call('queryActivitySummary', { labelId, sportType }, options));
-            await db.saveActivitySummary(labelId, {
-              training_load: summary.trainingLoad,
-              elev_gain_m: summary.elevGainM,
-              elev_loss_m: summary.elevLossM,
-              aerobic_te: summary.aerobicTe,
-              anaerobic_te: summary.anaerobicTe,
-              training_focus: summary.trainingFocus,
-              max_hr: summary.maxHr,
-              summary: summary.fields,
-            });
+            await db.saveActivitySummary(labelId, summaryPatch(summary));
             run.summaries += 1;
           } catch (err) {
             if (!isResponseProblem(err)) throw err;

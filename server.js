@@ -34,6 +34,7 @@ import { createCorosAuth, DEFAULT_MCP_URL, CALLBACK_PATH } from './src/coros/oau
 import { createCorosClient } from './src/coros/client.js';
 import { runConnectionCheck, summarize, CHECK_SETTING } from './src/coros/check.js';
 import { createSync, loadState } from './src/sync.js';
+import { buildActivity, createActivityReader, SIMILAR_DAYS } from './src/activity.js';
 import {
   buildHome, buildCalendar, resolveToday, clampTarget, addDays, DEFAULT_WEEKLY_TARGET,
 } from './src/metrics.js';
@@ -70,6 +71,7 @@ export function createApp({
   });
   const coros = createCorosClient({ auth: corosAuth, db, fetchFn, now, ...corosOptions.client });
   const sync = createSync({ client: coros, db, now, ...corosOptions.sync });
+  const activityReader = createActivityReader({ client: coros, db, now, ...corosOptions.reader });
 
   app.use((req, res, next) => {
     res.set({
@@ -186,6 +188,29 @@ export function createApp({
     } catch (err) { next(err); }
   });
 
+  // One workout in depth. Its laps are fetched from Coros the first time it is opened.
+  const NOTICES = {
+    not_connected: 'Coros is not connected, so this workout\u2019s laps could not be fetched.',
+    unavailable: 'Coros did not have every detail for this workout.',
+    storage: 'Laps cannot be stored yet. Run supabase/schema.sql in the Supabase SQL editor, then open this workout again.',
+    unreachable: 'Coros could not be reached just now. The laps will be fetched next time you open this workout.',
+  };
+
+  app.get('/api/activities/:id', async (req, res, next) => {
+    try {
+      const found = /^\d{1,40}$/.test(req.params.id) ? await activityReader.load(req.params.id) : null;
+      if (!found) {
+        return res.status(404).json({ ok: false, code: 'not_found', error: 'That workout is not stored here.' });
+      }
+      const rows = await db.listActivities({ from: addDays(found.row.local_date, -SIMILAR_DAYS) });
+      res.json({
+        ok: true,
+        ...buildActivity(found.row, { lapData: found.lapData, rows }),
+        notice: found.notice ? { code: found.notice, message: NOTICES[found.notice] } : null,
+      });
+    } catch (err) { next(err); }
+  });
+
   app.get('/api/weekly-target', async (req, res, next) => {
     try {
       res.json({ ok: true, days: await weeklyTarget() });
@@ -278,6 +303,12 @@ export function createApp({
 
   app.use('/api', (req, res) => {
     res.status(404).json({ ok: false, code: 'not_found', error: 'No such address.' });
+  });
+
+  // The charting library, served from this app's own copy (no outside addresses).
+  app.get('/vendor/chart.js', (req, res) => {
+    res.set('Cache-Control', 'public, max-age=86400')
+      .sendFile(path.join(__dirname, 'node_modules', 'chart.js', 'dist', 'chart.umd.js'));
   });
 
   // The page shell holds no training data, so it is served without a session.

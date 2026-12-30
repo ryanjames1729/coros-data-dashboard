@@ -386,3 +386,40 @@ progress { width: 100%; height: 10px; accent-color: var(--accent); }
   .view { grid-area: view; width: 100%; padding: 24px; }
   .mini-months { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
 }
+
+/* Workout page */
+
+a.activity { grid-template-columns: 10px 1fr auto; min-height: 44px; color: inherit; text-decoration: none; border-radius: 8px; }
+a.activity:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.chevron { align-self: center; color: var(--muted); font-size: 1.4rem; line-height: 1; }
+
+.button.back { justify-self: start; min-height: 44px; padding: 0 8px 0 0; font-weight: 600; color: var(--accent); }
+
+.activity-head { display: grid; grid-template-columns: 10px 1fr; gap: 12px; }
+.activity-head .swatch { margin-top: 8px; }
+.activity-head h2 { font-size: 1.2rem; overflow-wrap: anywhere; }
+
+.figures { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 8px; }
+.figures dt { font-size: 0.75rem; color: var(--muted); font-weight: 600; }
+.figures dd { margin: 0; font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+details summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--accent); font-weight: 600; }
+details .counts { margin-bottom: 8px; }
+
+.unit { font-weight: 400; font-size: 0.85rem; }
+.chart { margin: 0; }
+.chart-plot { position: relative; height: 180px; }
+.chart-plot canvas { display: block; }
+
+.table-scroll { overflow-x: auto; margin: 0 -4px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 4px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+thead th { font-size: 0.75rem; font-weight: 600; color: var(--muted); }
+tbody th { font-weight: 600; }
+th:first-child { text-align: left; }
+.laps { font-size: 0.92rem; }
+.laps tbody tr:last-child > *, .compare tbody tr:last-child > * { border-bottom: 0; }
+.compare { font-size: 0.92rem; }
+.compare tbody th { font-weight: 400; color: var(--muted); white-space: normal; }
+
+.hero.drift strong { font-size: 2.4rem; }

@@ -9,7 +9,7 @@ after each for his go-ahead.
 - [x] M2 Coros sign-in and connection check (live sign-in confirmed by Ryan on 2026-12-30; sample pack received, 16 of 16 samples worked)
 - [x] M3 Sync and storage (built and tested against a stand-in; first live sync still to be confirmed by Ryan)
 - [x] M4 Home screen and consistency calendar (built and tested with made-up data; Ryan to check against the Coros app)
-- [ ] M5 Activity deep-dives
+- [x] M5 Activity deep-dives (built and tested with made-up data; Ryan to check two real workouts against the Coros app)
 - [ ] M6 Recovery trends
 - [ ] M7 Over-reaching status and email
 - [ ] M8 Hardening and handover, then the Phase 4 review
@@ -174,6 +174,25 @@ current every hour.
 - **Verified by:** tests for drift and for matching similar workouts. Screenshots. Ryan:
   acceptance check 5.
 - **Routing:** sonnet, medium effort, main thread
+- **As built (2026-12-30):** 4 new code files and 13 edited, against 5 planned. The extra
+  edits are small: a lap parser, lap storage (`src/db.js`, `supabase/schema.sql`), the route,
+  links from Home and Calendar, unit helpers and styles.
+  - A workout's laps are fetched from Coros the first time it is opened (one read-only request,
+    two if the sync has not summarised it yet), then kept in `activity_laps`. After a failed
+    fetch that workout is not asked about again for an hour.
+  - *Heart-rate drift* is built as defined, measured as distance per heartbeat. The session is
+    split at half its lap time, and a lap that crosses the half-way point is shared out by
+    time. It needs at least 4 laps with distance and heart rate on every one.
+  - *Similar workouts* are built as defined. "Same sport" means the same Coros sport (outdoor
+    run and treadmill are separate), and only workouts before the one on screen count.
+  - Pace and heart rate are two charts on the same lap axis, not one chart with two scales.
+    Cycling shows speed; everything else with distance shows pace.
+  - Chart.js is installed as a dependency and served from the app itself, so the page loads
+    nothing from outside addresses.
+  - Checked against one real response (a ride). The lap format of runs and climbing sessions
+    was not in the sample pack, so those are built from the same format and need Ryan's check.
+  - Weather, recovery heart rate and climbing routes from Coros's activity detail are not
+    shown; see [LATER.md](LATER.md).
 
 ### M6 Recovery trends
 

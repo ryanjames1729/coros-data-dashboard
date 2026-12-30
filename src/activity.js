@@ -1,0 +1,248 @@
+// One workout in depth: its laps, heart-rate drift, and how it compares with similar past
+// workouts.
+//
+// Everything is worked out in metres, seconds and beats per minute. The screen converts to
+// miles or kilometres. All but the last section is plain arithmetic on stored values; the last
+// section fetches a workout's laps from Coros the first time it is opened.
+
+import { toView, addDays } from './metrics.js';
+import { readText, parseActivitySummary, parseLapData } from './coros/parsers.js';
+import { summaryPatch, isResponseProblem } from './sync.js';
+
+export const SIMILAR_WITHIN = 0.15;      // within 15% of the distance (or of the time)
+export const SIMILAR_LIMIT = 5;
+export const SIMILAR_DAYS = 365;
+export const MIN_LAPS_FOR_DRIFT = 4;
+
+const number = value => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+const positive = value => (number(value) !== null && value > 0 ? value : null);
+
+// ── Laps ────────────────────────────────────────────────────────────────────
+
+// Coros sends lap distance in centimetres in one response shape and metres in another. The
+// column heading says which; failing that, the total that best matches the activity decides.
+function distanceScale(data, laps, activityDistanceM) {
+  const column = (data.columns || []).find(entry => entry.name === 'distance');
+  if (column && /\(cm\)/i.test(column.label || '')) return 0.01;
+  if (column && /\((m|meters|metres)\)/i.test(column.label || '')) return 1;
+  const total = laps.reduce((sum, lap) => sum + (number(lap.distance) || 0), 0);
+  if (activityDistanceM > 0 && total > 0) {
+    return Math.abs(total / 100 - activityDistanceM) < Math.abs(total - activityDistanceM) ? 0.01 : 1;
+  }
+  return 1;
+}
+
+// Turns the stored lap response into plain laps. Coros groups laps (recorded laps, and a
+// one-lap total); the recorded group with the most laps is the one shown.
+export function readLaps(data, activityDistanceM = null) {
+  const groups = Array.isArray(data?.lapGroups) ? data.lapGroups : [];
+  const recorded = groups.filter(group => group.type !== -1 && Array.isArray(group.laps) && group.laps.length > 0)
+    .sort((a, b) => b.laps.length - a.laps.length)[0];
+  const total = groups.find(group => group.type === -1 && Array.isArray(group.laps) && group.laps.length > 0);
+  const maxHr = positive(total?.laps[0]?.maxHr);
+  if (!recorded) return { laps: [], maxHr };
+
+  const scale = distanceScale(data, recorded.laps, activityDistanceM);
+  const laps = recorded.laps.map((lap, index) => {
+    const distanceM = positive(lap.distance) === null ? null : lap.distance * scale;
+    const timeS = positive(lap.time);
+    return {
+      lap: number(lap.lapIndex) ?? index + 1,
+      distanceM,
+      timeS,
+      speedMps: distanceM && timeS ? distanceM / timeS : null,
+      avgHr: positive(lap.avgHr),
+      maxHr: positive(lap.maxHr),
+      elevGainM: number(lap.elevGain),
+      descentM: number(lap.totalDescent),
+    };
+  });
+  return { laps, maxHr: maxHr ?? (Math.max(0, ...laps.map(lap => lap.maxHr || 0)) || null) };
+}
+
+// ── Heart-rate drift ────────────────────────────────────────────────────────
+
+// Compares the distance covered per heartbeat in the first half of the session (by time) with
+// the second half. A lap that crosses the half-way point is shared out by time.
+//   drift 5 means 5% less distance per heartbeat in the second half.
+// Returns { pct, first, second } or { pct: null, reason }.
+export function heartRateDrift(laps) {
+  const usable = laps.filter(lap => lap.distanceM && lap.timeS && lap.avgHr);
+  if (usable.length < MIN_LAPS_FOR_DRIFT || usable.length < laps.length) {
+    return {
+      pct: null,
+      reason: laps.length === 0 ? 'no_laps'
+        : (usable.length < laps.length ? 'missing_values' : 'too_few_laps'),
+    };
+  }
+  const half = usable.reduce((sum, lap) => sum + lap.timeS, 0) / 2;
+  const halves = [{ distanceM: 0, timeS: 0, beats: 0 }, { distanceM: 0, timeS: 0, beats: 0 }];
+  let elapsed = 0;
+  for (const lap of usable) {
+    const inFirst = Math.max(0, Math.min(lap.timeS, half - elapsed));
+    for (const [index, seconds] of [[0, inFirst], [1, lap.timeS - inFirst]]) {
+      const share = seconds / lap.timeS;
+      halves[index].distanceM += lap.distanceM * share;
+      halves[index].timeS += seconds;
+      halves[index].beats += (lap.avgHr * seconds) / 60;
+    }
+    elapsed += lap.timeS;
+  }
+  const describe = part => ({
+    speedMps: part.distanceM / part.timeS,
+    avgHr: Math.round((part.beats * 60) / part.timeS),
+    metresPerBeat: part.distanceM / part.beats,
+  });
+  const [first, second] = halves.map(describe);
+  const pct = ((first.metresPerBeat - second.metresPerBeat) / first.metresPerBeat) * 100;
+  return { pct: Math.round(pct * 10) / 10, first, second };
+}
+
+// ── Similar past workouts ───────────────────────────────────────────────────
+
+// Earlier workouts of the same Coros sport, within 15% of this one's distance (or of its
+// time, for sports without distance), from the twelve months before it. Newest first.
+export function similarWorkouts(activity, rows) {
+  const byDistance = positive(activity.distance_m) !== null;
+  const mine = byDistance ? activity.distance_m : positive(activity.duration_s);
+  if (mine === null) return { basis: byDistance ? 'distance' : 'duration', items: [], comparison: null };
+
+  const earliest = addDays(activity.local_date, -SIMILAR_DAYS);
+  const before = other => other.local_date < activity.local_date
+    || (other.local_date === activity.local_date && (other.start_ts || 0) < (activity.start_ts || 0));
+  const items = rows
+    .filter(other => other.label_id !== activity.label_id && other.sport_type === activity.sport_type)
+    .filter(other => other.local_date >= earliest && before(other))
+    .filter(other => {
+      const theirs = byDistance ? positive(other.distance_m) : positive(other.duration_s);
+      return theirs !== null && Math.abs(theirs - mine) / mine <= SIMILAR_WITHIN;
+    })
+    .sort((a, b) => (a.local_date === b.local_date ? (b.start_ts || 0) - (a.start_ts || 0) : (a.local_date < b.local_date ? 1 : -1)))
+    .slice(0, SIMILAR_LIMIT);
+
+  return {
+    basis: byDistance ? 'distance' : 'duration',
+    items: items.map(toView),
+    comparison: compare(activity, items),
+  };
+}
+
+const speedOf = row => (positive(row.distance_m) && positive(row.duration_s) ? row.distance_m / row.duration_s : null);
+const mean = values => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null);
+
+// This workout against the average of the similar ones.
+function compare(activity, items) {
+  if (items.length === 0) return null;
+  const speeds = items.map(speedOf).filter(value => value !== null);
+  const rates = items.map(item => positive(item.avg_hr)).filter(value => value !== null);
+  const loads = items.map(item => positive(item.training_load)).filter(value => value !== null);
+  return {
+    count: items.length,
+    speedMps: speedOf(activity),
+    usualSpeedMps: mean(speeds),
+    avgHr: positive(activity.avg_hr),
+    usualAvgHr: rates.length ? Math.round(mean(rates)) : null,
+    load: positive(activity.training_load),
+    usualLoad: loads.length ? Math.round(mean(loads)) : null,
+  };
+}
+
+// ── What the screen asks for ────────────────────────────────────────────────
+
+// Summary lines already shown as their own figures; the rest are listed as Coros sent them.
+const SHOWN_ELSEWHERE = /^(workout time|distance|calories|average heart rate|max heart rate|elevation gain( \/ loss)?|elevation loss|training load|aerobic te|anaerobic te|training focus|average (speed|pace))$/i;
+
+export function buildActivity(row, { lapData = null, rows = [] } = {}) {
+  const { laps, maxHr } = lapData ? readLaps(lapData, row.distance_m) : { laps: [], maxHr: null };
+  const summary = row.summary && typeof row.summary === 'object' ? row.summary : {};
+  return {
+    activity: {
+      ...toView(row),
+      endTs: row.end_ts ?? null,
+      calories: row.calories ?? null,
+      speedMps: speedOf(row),
+      maxHr: row.max_hr ?? maxHr,
+      elevLossM: row.elev_loss_m ?? null,
+      aerobicTe: row.aerobic_te ?? null,
+      anaerobicTe: row.anaerobic_te ?? null,
+      trainingFocus: row.training_focus ?? null,
+      hasSummary: Boolean(row.summary_at),
+    },
+    more: Object.entries(summary).filter(([label]) => !SHOWN_ELSEWHERE.test(label)).map(([label, value]) => ({ label, value })),
+    laps,
+    hasLaps: lapData !== null,
+    drift: lapData ? heartRateDrift(laps) : { pct: null, reason: 'no_laps' },
+    similar: similarWorkouts(row, rows),
+  };
+}
+
+// ── Fetching what is missing ────────────────────────────────────────────────
+
+export const RETRY_AFTER_MS = 60 * 60_000;
+
+// Reads one activity with its laps. Laps (and the summary, if the sync has not reached it yet)
+// are fetched from Coros the first time the activity is opened, then kept. Two read-only calls
+// at most; after a failure Coros is not asked again about that activity for an hour.
+//   load(id) -> null, or { row, lapData, notice }
+//   notice: null | 'not_connected' | 'unavailable' | 'unreachable' | 'storage'
+export function createActivityReader({ client, db, now = Date.now }) {
+  const failedAt = new Map();   // `${id}:${what}` -> time
+  const loading = new Map();    // id -> promise, so two requests share one fetch
+
+  const mayAsk = key => !failedAt.has(key) || now() - failedAt.get(key) >= RETRY_AFTER_MS;
+
+  async function fetchMissing(row, wants) {
+    let notice = null;
+    const args = { labelId: row.label_id, sportType: row.sport_type };
+    try {
+      await client.withSession(async session => {
+        for (const what of wants) {
+          try {
+            if (what === 'summary') {
+              const summary = parseActivitySummary(readText(await session.callTool('queryActivitySummary', args)));
+              await db.saveActivitySummary(row.label_id, summaryPatch(summary));
+            } else {
+              await db.saveLaps(row.label_id, parseLapData(readText(await session.callTool('queryActivityLapData', args))));
+            }
+            failedAt.delete(`${row.label_id}:${what}`);
+          } catch (err) {
+            if (!isResponseProblem(err)) throw err;
+            failedAt.set(`${row.label_id}:${what}`, now());
+            notice = 'unavailable';
+          }
+        }
+      });
+    } catch (err) {
+      if (err.code === 'not_connected') return 'not_connected';
+      console.error(`Could not fetch activity details: ${err.message}`);
+      for (const what of wants) failedAt.set(`${row.label_id}:${what}`, now());
+      return 'unreachable';
+    }
+    return notice;
+  }
+
+  async function load(labelId) {
+    const row = await db.getActivity(labelId);
+    if (!row) return null;
+    let lapData;
+    try {
+      lapData = await db.getLaps(labelId);
+    } catch (err) {
+      // Most likely the laps table has not been created yet. Show the workout without laps
+      // and ask Coros nothing, since the answer could not be kept.
+      console.error(`Could not read stored laps: ${err.message}`);
+      return { row, lapData: null, notice: 'storage' };
+    }
+    const missing = [!row.summary_at && 'summary', lapData === null && 'laps'].filter(Boolean);
+    const wants = missing.filter(what => mayAsk(`${labelId}:${what}`));
+    if (wants.length === 0) return { row, lapData, notice: missing.length ? 'unavailable' : null };
+
+    if (!loading.has(labelId)) {
+      loading.set(labelId, fetchMissing(row, wants).finally(() => loading.delete(labelId)));
+    }
+    const notice = await loading.get(labelId);
+    return { row: await db.getActivity(labelId), lapData: await db.getLaps(labelId), notice };
+  }
+
+  return { load };
+}

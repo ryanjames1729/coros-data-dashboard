@@ -1,7 +1,7 @@
 // Home: this week against the target, streaks, the latest workout, and totals by sport.
 
 import {
-  api, el, formatDate, formatDay, formatDuration, formatDistance, localToday, plural, activityFacts,
+  api, el, formatDate, formatDay, formatDuration, formatDistance, localToday, plural, activityLink,
 } from '../api.js';
 
 const swatch = sport => el('span', { className: `swatch sport-${sport}`, ariaHidden: 'true' });
@@ -62,11 +62,7 @@ function latestCard(latest, today) {
   const when = latest.day === today ? 'Today' : formatDay(latest.day);
   return el('section', { className: 'card stack' },
     el('h2', {}, 'Latest workout'),
-    el('div', { className: 'activity' },
-      swatch(latest.sport),
-      el('div', {},
-        el('strong', {}, latest.title),
-        el('span', { className: 'muted' }, `${when} · ${activityFacts(latest)}`))));
+    activityLink(latest, when));
 }
 
 function sportCard(recent) {

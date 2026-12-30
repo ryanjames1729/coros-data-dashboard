@@ -125,6 +125,44 @@ export function createFakeAccount({ today = '2030-03-10', firstDay = '2028-01-01
           ].filter(Boolean).join('\n');
         }
 
+        // Laps arrive as data, not prose. One lap per kilometre, a little slower and a little
+        // higher in heart rate as the session goes on. Sports without distance get the total only.
+        case 'queryActivityLapData': {
+          const a = account.find(args.labelId);
+          if (!a) return null;
+          const total = {
+            lapIndex: 1, distance: a.distanceKm ? Math.round(a.distanceKm * 100_000) : 0, time: a.durationS,
+            totalLength: a.durationS, avgHr: a.avgHr, maxHr: a.avgHr + 22, elevGain: a.trainingLoad * 2,
+            totalDescent: a.trainingLoad * 2 - 5, mode: a.sportType,
+          };
+          const laps = [];
+          if (a.distanceKm) {
+            const whole = Math.floor(a.distanceKm);
+            const lengths = [...Array(whole).fill(1), Number((a.distanceKm - whole).toFixed(2))].filter(km => km > 0);
+            const weights = lengths.map((km, index) => km * (1 + index * 0.01));
+            const weightSum = weights.reduce((sum, weight) => sum + weight, 0);
+            let elapsed = 0;
+            lengths.forEach((km, index) => {
+              const time = Number(((a.durationS * weights[index]) / weightSum).toFixed(2));
+              elapsed += time;
+              laps.push({
+                lapIndex: index + 1, distance: Math.round(km * 100_000), time, totalLength: Number(elapsed.toFixed(2)),
+                avgSpeedV2: Math.round((km / time) * 3600 * 100), avgHr: a.avgHr - 6 + index, maxHr: a.avgHr + index + 5,
+                elevGain: 4 + (index % 3) * 3, totalDescent: 3 + (index % 2) * 4, mode: a.sportType,
+              });
+            });
+          }
+          return {
+            source: 'activityDetail', labelId: a.labelId, sportType: a.sportType,
+            columns: [{ name: 'distance', label: 'Distance (cm)' }, { name: 'time', label: 'Time' }, { name: 'avgHr', label: 'Avg. HR' }],
+            lapGroups: [
+              ...(laps.length ? [{ type: 2, fastLapIndexList: [], laps }] : []),
+              { type: -1, lapDistance: 0, laps: [total] },
+            ],
+            sportDataDetails: [],
+          };
+        }
+
         case 'queryDailyHealthData': {
           const blocks = daysNewestFirst().map(day => {
             const n = dayNumber(day);
@@ -200,7 +238,8 @@ export function createFakeAccount({ today = '2030-03-10', firstDay = '2028-01-01
       const custom = account.override ? account.override(name, args) : undefined;
       const text = custom !== undefined ? custom : account.text(name, args);
       if (text === null) return { isError: true, content: [{ type: 'text', text: 'Activity not found.' }] };
-      return { content: [{ type: 'text', text: asSent(text) }] };
+      // Prose is wrapped as a quoted string; data (an object here) is sent as it is.
+      return { content: [{ type: 'text', text: typeof text === 'string' ? asSent(text) : JSON.stringify(text) }] };
     },
   };
   return account;

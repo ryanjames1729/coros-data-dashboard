@@ -3,7 +3,7 @@
 //
 // Everything is drawn from one /api/calendar answer, so moving between months is instant.
 
-import { api, el, formatDate, formatDay, addDays, localToday, plural, activityFacts } from '../api.js';
+import { api, el, formatDate, formatDay, addDays, localToday, plural, activityLink } from '../api.js';
 
 // What the viewer was looking at, kept while they move between tabs.
 const view = { mode: 'month', month: null, selected: null, sport: null };
@@ -117,11 +117,7 @@ export async function calendar() {
       el('h2', {}, day === data.today ? `Today, ${formatDay(day)}` : formatDay(day, { weekday: 'long', month: 'long', day: 'numeric' })),
       activities.length === 0
         ? el('p', { className: 'muted' }, day > data.today ? 'Still to come.' : (day === data.today ? 'No activity yet today.' : 'Rest day.'))
-        : el('ul', { className: 'activities' }, activities.map(activity => el('li', { className: 'activity' },
-          swatch(activity.sport),
-          el('div', {},
-            el('strong', {}, activity.title),
-            el('span', { className: 'muted' }, activityFacts(activity)))))));
+        : el('ul', { className: 'activities' }, activities.map(activity => el('li', {}, activityLink(activity)))));
   }
 
   function monthView() {
