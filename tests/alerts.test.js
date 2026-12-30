@@ -189,6 +189,28 @@ test('the status addresses need a session and answer from what is stored', async
   assert.deepEqual(history.totals, { green: 9, yellow: 1, red: 0 });
 });
 
+test('the status download holds the numbers and nothing that names a place or a workout', async t => {
+  const { db, request, cookie } = await site(t);
+  await db.upsertActivities([{
+    label_id: 'made-up-id-777', sport_type: 104, sport_name: 'Hike', local_date: TODAY, start_ts: 1_900_000_000,
+    duration_s: 2700, distance_m: 4000, avg_hr: 96, training_load: 18, location: 'Made-up Ridge', elev_gain_m: 120,
+  }]);
+  assert.equal((await request('/api/status/export')).status, 401);
+  const response = await request(`/api/status/export?today=${TODAY}`, { headers: { cookie } });
+  assert.match(response.headers.get('content-disposition'), /attachment; filename="coros-status-data-2030-06-30\.samplepack\.json"/);
+  const text = await response.text();
+  assert.doesNotMatch(text, /made-up-id|Made-up Ridge|1900000000|label_id|location|start_ts/);
+  const pack = JSON.parse(text);
+  assert.deepEqual(pack.activities.find(row => row.sport_type === 104), {
+    day: TODAY, group: 'trail', sport_type: 104, sport_name: 'Hike', duration_s: 2700, distance_m: 4000,
+    avg_hr: 96, training_load: 18, elev_gain_m: 120,
+  });
+  assert.equal(pack.daily.length, 70);
+  assert.equal(pack.daily.at(-1).load_ratio, 1.42);
+  assert.equal(pack.shown.weeks.length, 10);
+  assert.equal(pack.rules.loadRatio.yellow, 1.3);
+});
+
 test('a test email waits in the outbox until the hourly job says it was sent', async t => {
   const { request, cookie, secret } = await site(t);
   const queued = await request('/api/alerts/test', { method: 'POST', headers: { cookie } });

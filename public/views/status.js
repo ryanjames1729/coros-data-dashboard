@@ -157,6 +157,16 @@ function rulesCard(rules) {
       'Every number is in config/thresholds.js. This is a guide worked out from your own numbers, not medical advice.'));
 }
 
+function tuneCard() {
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Do these weeks look wrong?'),
+    el('p', { className: 'muted small' },
+      'This file holds the numbers the status is worked out from: each workout\'s day, sport, length and '
+      + 'training load, and each day\'s HRV, resting heart rate, sleep and load. No names, places or routes. '
+      + 'It is your own data, so share it only by hand.'),
+    el('a', { className: 'button', href: `/api/status/export?today=${localToday()}`, download: '' }, 'Download status data'));
+}
+
 export async function status({ back }) {
   const backButton = el('button', { type: 'button', className: 'button quiet back' }, '‹ Back');
   backButton.addEventListener('click', back);
@@ -167,5 +177,5 @@ export async function status({ back }) {
       el('h2', {}, 'Nothing to replay yet'),
       el('p', { className: 'muted' }, 'The status is worked out from synced data. Run the first sync from Settings.'))];
   }
-  return [backButton, yearCard(history), flaggedCard(history), rulesCard(history.rules)];
+  return [backButton, yearCard(history), flaggedCard(history), rulesCard(history.rules), tuneCard()];
 }

@@ -20,6 +20,7 @@
 //   GET  /api/activities/:id/sample → what Coros sends for that workout, as a download
 //   GET  /api/status           → today's green / yellow / red status and every check behind it
 //   GET  /api/status/history   → the same rules replayed over the stored year, by week
+//   GET  /api/status/export    → the numbers behind the status, as a download
 //   POST /api/alerts/test      → queues a test email for the hourly job to send
 //   GET  /api/alerts/outbox    → emails waiting to be sent (hourly job)
 //   POST /api/alerts/delivered → the hourly job says which it sent
@@ -47,6 +48,7 @@ import { buildActivity, createActivityReader, SIMILAR_DAYS } from './src/activit
 import { statusFor, replay } from './src/status.js';
 import { createAlerts } from './src/alerts.js';
 import { THRESHOLDS } from './config/thresholds.js';
+import { sportGroup } from './config/sports.js';
 import {
   buildHome, buildCalendar, buildRecovery, resolveToday, clampTarget, addDays, DEFAULT_WEEKLY_TARGET,
   RECOVERY_DAYS, BASELINE_DAYS,
@@ -259,6 +261,32 @@ export function createApp({
         db.listDaily({ from: addDays(today, -470) }),
       ]);
       res.json({ ok: true, today, ...replay({ activities, daily, today }), rules: THRESHOLDS, historyLoading });
+    } catch (err) { next(err); }
+  });
+
+  // The numbers the status is worked out from, as a download, for checking the thresholds
+  // against a real year. No names, places, ids or times of day. It holds the owner's data, so
+  // it is for sharing by hand, never for the repository.
+  app.get('/api/status/export', async (req, res, next) => {
+    try {
+      const { today } = await viewContext(req);
+      const [activities, daily] = await Promise.all([
+        db.listActivities({ from: addDays(today, -470) }),
+        db.listDaily({ from: addDays(today, -470) }),
+      ]);
+      const pick = (row, keys) => Object.fromEntries(keys.map(key => [key, row[key] ?? null]));
+      const pack = {
+        kind: 'status-data', createdAt: new Date(now()).toISOString(), today, rules: THRESHOLDS,
+        activities: activities.map(row => ({
+          day: row.local_date, group: sportGroup(row.sport_type),
+          ...pick(row, ['sport_type', 'sport_name', 'duration_s', 'distance_m', 'avg_hr', 'training_load', 'elev_gain_m']),
+        })),
+        daily: daily.map(row => pick(row,
+          ['day', 'hrv_avg', 'test_rhr', 'sleep_asleep_min', 'sleep_total_min', 'stress_avg', 'load_7d', 'load_6w', 'load_ratio'])),
+        shown: replay({ activities, daily, today }),
+      };
+      res.set('Content-Disposition', `attachment; filename="coros-status-data-${today}.samplepack.json"`);
+      res.type('application/json').send(JSON.stringify(pack));
     } catch (err) { next(err); }
   });
 
