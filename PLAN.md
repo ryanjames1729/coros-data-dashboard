@@ -195,8 +195,11 @@ current every hour.
     [LATER.md](LATER.md).
   - After Ryan's check (runs and rides matched; a bouldering session showed laps but not the
     grade of each climb): laps without distance now show every column Coros sends, and each
-    workout page can download Coros's raw answers. Whether the grade arrives in the lap columns
-    or only in the activity detail is open until a real bouldering sample is seen.
+    workout page can download Coros's raw answers.
+  - A real bouldering session then showed the format: each problem is a lap with its grade,
+    followed by a separate rest lap. Climbing sessions now get their own table, one row per
+    problem with the rest after it, and a count by grade. The style code is left out at
+    Ryan's request.
 
 ### M6 Recovery trends
 

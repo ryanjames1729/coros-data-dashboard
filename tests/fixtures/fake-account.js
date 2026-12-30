@@ -117,8 +117,10 @@ export function createFakeAccount({ today = '2030-03-10', firstDay = '2028-01-01
             `🏃 ${a.sportName} Activity Details`, '========================================', '',
             `Workout Time: ${clock(a.durationS)}`,
             a.distanceKm && `Distance: ${a.distanceKm} km`,
+            a.sportType === 801 && 'Hardest Grade: V3',
             `Calories: ${a.calories} kcal`,
             `Average Heart Rate: ${a.avgHr} bpm`,
+            a.sportType === 801 && 'Total Ascent: 21 m',
             a.distanceKm && `Elevation Gain / Loss: ${a.trainingLoad * 2} m / ${a.trainingLoad * 2 - 5} m`,
             `Training Load: ${a.trainingLoad}`,
             'Aerobic TE: 2.9', 'Anaerobic TE: 0.4', 'Training Focus: Base',
@@ -154,14 +156,31 @@ export function createFakeAccount({ today = '2030-03-10', firstDay = '2028-01-01
           }
           // Climbing: a lap per attempt, with a column only that sport has. The column here is
           // invented; it stands for whatever Coros lists.
+          // Bouldering: a lap for each problem (with its grade, when one was picked) followed
+          // by a lap of mode 3 for the rest after it. Style is a code number.
           if (a.sportType === 801) {
-            const attempts = 6;
-            for (let index = 0; index < attempts; index += 1) {
-              laps.push({
-                lapIndex: index + 1, distance: 0, time: Math.round(a.durationS / attempts) - index, totalLength: 0,
-                avgHr: a.avgHr - 4 + index, maxHr: a.avgHr + 8 + index, exampleExtra: `X${(index % 3) + 1}`, mode: 1,
-              });
-            }
+            const made = ['V0', 'V1', null, 'V2', 'V1', 'V3', 'V2', null];
+            let elapsed = 0;
+            made.forEach((grade, index) => {
+              const climb = 20 + index * 7;
+              const rest = 90 + (index % 3) * 40;
+              elapsed += climb;
+              laps.push({ mode: 0, grade, style: grade ? index % 2 : 255, time: climb, totalLength: elapsed, pauseTime: 0,
+                avgHr: a.avgHr + index, maxHr: a.avgHr + 9 + index, elevGain: 2 + (index % 3) * 0.5 });
+              elapsed += rest;
+              laps.push({ mode: 3, grade: null, style: grade ? index % 2 : 0, time: rest, totalLength: elapsed, pauseTime: 0,
+                avgHr: a.avgHr - 6, maxHr: a.avgHr + 2, elevGain: 0 });
+            });
+            return {
+              source: 'activityDetail', labelId: a.labelId, sportType: a.sportType,
+              columns: [
+                { name: 'routeIndex', label: 'Problems' }, { name: 'time', label: 'Time' }, { name: 'totalLength', label: 'Total Time' },
+                { name: 'pauseTime', label: 'Pause Time' }, { name: 'avgHr', label: 'Avg. HR' }, { name: 'maxHr', label: 'Max Heart Rate' },
+                { name: 'grade', label: 'Grade' }, { name: 'style', label: 'Style' }, { name: 'elevGain', label: 'Elev Gain' },
+              ],
+              lapGroups: [{ type: 2, fastLapIndexList: [], laps }],
+              sportDataDetails: [],
+            };
           }
           return {
             source: 'activityDetail', labelId: a.labelId, sportType: a.sportType,

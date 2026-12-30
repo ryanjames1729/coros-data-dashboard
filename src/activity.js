@@ -15,6 +15,10 @@ export const SIMILAR_LIMIT = 5;
 export const SIMILAR_DAYS = 365;
 export const MIN_LAPS_FOR_DRIFT = 4;
 
+// Columns left out of the table of Coros's own lap columns. Coros sends a climb's style as a
+// code number from 1 to 255 that only its app can turn into words.
+export const HIDDEN_LAP_COLUMNS = [/style/i];
+
 const number = value => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 const positive = value => (number(value) !== null && value > 0 ? value : null);
 
@@ -51,8 +55,9 @@ export function lapsAsSent(data) {
   if (!recorded) return null;
   const filled = value => value !== null && value !== undefined && value !== '' && value !== 0
     && (typeof value === 'number' || typeof value === 'string');
+  const hidden = column => HIDDEN_LAP_COLUMNS.some(pattern => pattern.test(column.name) || pattern.test(column.label || ''));
   const listed = (Array.isArray(data.columns) ? data.columns : [])
-    .filter(column => column && typeof column.name === 'string');
+    .filter(column => column && typeof column.name === 'string' && !hidden(column));
   const inCm = column => /\(cm\)/i.test(column.label || '');
   const columns = listed
     .filter(column => recorded.laps.some(lap => filled(lap[column.name])))
@@ -70,6 +75,49 @@ export function lapsAsSent(data) {
   return {
     columns: columns.map(({ name, label }) => ({ name, label })),
     rows: recorded.laps.map(lap => Object.fromEntries(columns.map(column => [column.name, value(lap, column)]))),
+  };
+}
+
+// A climbing session, problem by problem. Coros sends each climb as a lap carrying its grade
+// ("V3"; nothing when no grade was picked) and each rest as a separate lap of mode 3. Here a
+// climb and the rest after it become one row.
+//   -> { problems: [{ n, grade, timeS, restS, avgHr, maxHr, heightM }],
+//        grades: [{ grade, count }]   easiest first, ungraded (grade null) last
+//        climbTimeS, restTimeS }, or null when the laps are not laid out this way
+const REST_LAP_MODE = 3;
+
+export function readClimbs(data) {
+  const recorded = recordedGroup(data);
+  const hasGrades = (Array.isArray(data?.columns) ? data.columns : []).some(column => column && column.name === 'grade');
+  if (!recorded || !hasGrades) return null;
+
+  const problems = [];
+  for (const lap of recorded.laps) {
+    const seconds = positive(lap.time);
+    if (lap.mode === REST_LAP_MODE) {
+      if (problems.length > 0 && seconds) problems[problems.length - 1].restS += seconds;
+      continue;
+    }
+    problems.push({
+      n: problems.length + 1,
+      grade: typeof lap.grade === 'string' && lap.grade.trim() ? lap.grade.trim() : null,
+      timeS: seconds, restS: 0,
+      avgHr: positive(lap.avgHr), maxHr: positive(lap.maxHr), heightM: positive(lap.elevGain),
+    });
+  }
+  if (problems.length === 0) return null;
+
+  const counts = new Map();
+  for (const problem of problems) counts.set(problem.grade, (counts.get(problem.grade) || 0) + 1);
+  // "V10" sorts after "V9": compare the number in the grade first, then the text.
+  const order = grade => (grade === null ? [Infinity, ''] : [Number((grade.match(/\d+/) || [Infinity])[0]), grade]);
+  const grades = [...counts.entries()].map(([grade, count]) => ({ grade, count }))
+    .sort((a, b) => order(a.grade)[0] - order(b.grade)[0] || (order(a.grade)[1] < order(b.grade)[1] ? -1 : 1));
+  return {
+    problems: problems.map(problem => ({ ...problem, restS: problem.restS || null })),
+    grades,
+    climbTimeS: problems.reduce((sum, problem) => sum + (problem.timeS || 0), 0),
+    restTimeS: problems.reduce((sum, problem) => sum + problem.restS, 0),
   };
 }
 
@@ -189,14 +237,23 @@ function compare(activity, items) {
 // ── What the screen asks for ────────────────────────────────────────────────
 
 // Summary lines already shown as their own figures; the rest are listed as Coros sent them.
-const SHOWN_ELSEWHERE = /^(workout time|distance|calories|average heart rate|max heart rate|elevation gain( \/ loss)?|elevation loss|training load|aerobic te|anaerobic te|training focus|average (speed|pace))$/i;
+const SHOWN_ELSEWHERE = /^(workout time|distance|calories|average heart rate|max heart rate|elevation gain( \/ loss)?|elevation loss|training load|aerobic te|anaerobic te|training focus|average (speed|pace)|hardest grade|total ascent)$/i;
+
+// "54 m" → 54. Coros gives a climbing session's height gained as "Total Ascent".
+const metres = text => {
+  const match = typeof text === 'string' ? text.replace(/,/g, '').match(/^(\d+(?:\.\d+)?)\s*m\b/) : null;
+  return match ? Number(match[1]) : null;
+};
 
 export function buildActivity(row, { lapData = null, rows = [] } = {}) {
   const { laps, maxHr } = lapData ? readLaps(lapData, row.distance_m) : { laps: [], maxHr: null };
   const summary = row.summary && typeof row.summary === 'object' ? row.summary : {};
+  const climbs = lapData && sportGroup(row.sport_type) === 'climb' ? readClimbs(lapData) : null;
   return {
     activity: {
       ...toView(row),
+      elevGainM: row.elev_gain_m ?? metres(summary['Total Ascent']),
+      hardestGrade: typeof summary['Hardest Grade'] === 'string' ? summary['Hardest Grade'] : null,
       endTs: row.end_ts ?? null,
       calories: row.calories ?? null,
       speedMps: speedOf(row),
@@ -209,6 +266,7 @@ export function buildActivity(row, { lapData = null, rows = [] } = {}) {
     },
     more: Object.entries(summary).filter(([label]) => !SHOWN_ELSEWHERE.test(label)).map(([label, value]) => ({ label, value })),
     laps,
+    climbs,
     // Climbing, strength and anything else whose laps are not stretches of distance are shown
     // column by column as Coros sends them.
     lapsAsSent: laps.length > 0 && (['climb', 'other'].includes(sportGroup(row.sport_type)) || laps.every(lap => lap.distanceM === null))

@@ -33,6 +33,7 @@ function figure(label, value) {
 
 function summaryCard({ activity, more, notice }, measure) {
   const figures = [
+    figure('Hardest grade', activity.hardestGrade),
     figure('Distance', formatDistance(activity.distanceM)),
     figure('Time', formatClock(activity.durationS)),
     figure(measure.name, measure.format(activity.speedMps)),
@@ -142,6 +143,60 @@ function sentTable({ columns, rows }) {
       el('thead', {}, el('tr', {}, columns.map(column => el('th', { scope: 'col' }, column.label)))),
       el('tbody', {}, rows.map(row => el('tr', {}, columns.map((column, index) =>
         el(index === 0 ? 'th' : 'td', index === 0 ? { scope: 'row' } : {}, sentValue(column.name, row[column.name]))))))));
+}
+
+// A climbing session: how many problems at each grade, then one row per problem.
+function climbsCard(page) {
+  const { climbs, activity } = page;
+  const graded = climbs.grades.filter(entry => entry.grade !== null);
+  const ungraded = climbs.grades.find(entry => entry.grade === null);
+  const most = Math.max(...climbs.grades.map(entry => entry.count));
+  const hasRest = climbs.problems.some(problem => problem.restS);
+  const hasHeight = climbs.problems.some(problem => problem.heightM);
+  const cell = value => el('td', {}, value ?? '–');
+  const feet = distanceUnit === 'mi';
+
+  const rates = climbs.problems.map(problem => problem.avgHr);
+  const chart = rates.filter(value => value !== null).length >= 2 && el('div', { className: 'stack tight' },
+    el('h3', {}, 'Heart rate by problem', el('span', { className: 'muted unit' }, ' bpm')),
+    lineChart({
+      name: 'Heart rate', labels: climbs.problems.map(problem => String(problem.n)), values: rates,
+      colourVar: `--sport-${activity.sport}`,
+      formatTick: value => String(Math.round(value)),
+      formatValue: value => `${Math.round(value)} bpm`,
+      tooltipTitle: index => [`Problem ${climbs.problems[index].n}`, climbs.problems[index].grade, formatClock(climbs.problems[index].timeS)].filter(Boolean).join(' · '),
+      xTitle: 'Problem',
+      reference: activity.avgHr ? { value: activity.avgHr, label: `Session average ${activity.avgHr} bpm` } : null,
+      summary: `Average heart rate on each of ${climbs.problems.length} problems. The table below has every value.`,
+    }));
+
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Problems'),
+    el('p', {},
+      el('strong', {}, plural(climbs.problems.length, 'problem')),
+      el('span', { className: 'muted' },
+        ` · ${formatClock(climbs.climbTimeS)} climbing${climbs.restTimeS ? ` · ${formatClock(climbs.restTimeS)} resting` : ''}`)),
+    graded.length > 0 && el('ul', { className: 'meters' }, graded.map(entry => el('li', {},
+      el('div', { className: 'meter-head' },
+        el('span', { className: 'meter-name' }, entry.grade),
+        el('span', { className: 'meter-figure' }, String(entry.count))),
+      el('div', { className: 'meter-track' },
+        el('div', { className: `meter-fill sport-${activity.sport}`, style: `width: ${(entry.count / most) * 100}%` }))))),
+    ungraded && el('p', { className: 'muted small' }, `${plural(ungraded.count, 'problem')} had no grade picked on the watch.`),
+    chart,
+    el('div', { className: 'table-scroll' },
+      el('table', { className: 'laps' },
+        el('thead', {}, el('tr', {},
+          el('th', { scope: 'col' }, '#'), el('th', { scope: 'col' }, 'Grade'), el('th', { scope: 'col' }, 'Time'),
+          hasRest && el('th', { scope: 'col' }, 'Rest after'), el('th', { scope: 'col' }, 'HR'),
+          hasHeight && el('th', { scope: 'col' }, feet ? 'Height (ft)' : 'Height (m)'))),
+        el('tbody', {}, climbs.problems.map(problem => el('tr', {},
+          el('th', { scope: 'row' }, String(problem.n)),
+          cell(problem.grade),
+          cell(formatClock(problem.timeS)),
+          hasRest && cell(formatClock(problem.restS)),
+          cell(problem.avgHr && String(problem.avgHr)),
+          hasHeight && cell(problem.heightM && String(Math.round(feet ? problem.heightM * 3.28084 : problem.heightM * 10) / (feet ? 1 : 10)))))))));
 }
 
 // A file of Coros's own answers about this workout, for checking what the page leaves out.
@@ -277,7 +332,7 @@ export async function activity(id, { back }) {
   return [
     backButton,
     summaryCard(page, measure),
-    lapsCard(page, measure),
+    page.climbs ? climbsCard(page) : lapsCard(page, measure),
     moving && driftCard(page, measure),
     similarCard(page, measure),
     downloadCard(id),

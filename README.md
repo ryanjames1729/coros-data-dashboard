@@ -185,8 +185,11 @@ recent similar workouts.
   first visit takes a moment longer. This needs the `activity_laps` table: run
   [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor once more after
   updating (it is safe to run again; it only adds what is missing).
-- **Climbing and strength** laps are not stretches of distance, so their lap table shows every
-  column Coros records for that kind of workout, under Coros's own headings.
+- **Climbing sessions** show one row per problem or route: its grade, time, the rest that
+  followed, heart rate and height, with a count of problems at each grade. Coros's style code
+  (a number only its app can read) is left out.
+- **Strength** and other workouts without distance show every lap column Coros records for
+  that kind of workout, under Coros's own headings.
 - If the Coros app shows something a workout page does not, the **Download Coros data** button
   at the foot of the page saves what Coros sends for that workout (three read-only requests). The file holds your
   own data: share it by hand and keep it out of the repository (`*.samplepack.json` is ignored

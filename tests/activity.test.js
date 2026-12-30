@@ -8,7 +8,7 @@ import { createDb } from '../src/db.js';
 import { runSync } from '../src/sync.js';
 import { parseLapData, ParseError } from '../src/coros/parsers.js';
 import {
-  readLaps, lapsAsSent, heartRateDrift, similarWorkouts, buildActivity, createActivityReader, RETRY_AFTER_MS,
+  readLaps, readClimbs, lapsAsSent, heartRateDrift, similarWorkouts, buildActivity, createActivityReader, RETRY_AFTER_MS,
 } from '../src/activity.js';
 import { createFakeAccount, standInClient } from './fixtures/fake-account.js';
 
@@ -80,10 +80,11 @@ test('laps without distance keep every column Coros lists that holds a value', (
       { name: 'lapIndex', label: 'Lap' }, { name: 'distance', label: 'Distance (cm)' }, { name: 'time', label: 'Time' },
       { name: 'avgHr', label: 'Avg. HR' }, { name: 'madeUp', label: 'Made-up column' }, { name: 'avgPower', label: 'Avg. Power' },
       { name: 'nested', label: 'Nested' }, null, { label: 'No name' },
+      { name: 'climbStyle', label: 'Style' }, { name: 'madeUpCode', label: 'Climb style' },
     ],
     lapGroups: [
       { type: 2, laps: [
-        { lapIndex: 1, distance: 0, time: 95, avgHr: 120, madeUp: 'A', nested: { a: 1 }, unlisted: 7 },
+        { lapIndex: 1, distance: 0, time: 95, avgHr: 120, madeUp: 'A', nested: { a: 1 }, unlisted: 7, climbStyle: 203, madeUpCode: 17 },
         { lapIndex: 2, distance: 0, time: 140, avgHr: 0, madeUp: '', nested: [1] },
       ] },
       { type: -1, laps: [{ lapIndex: 1, time: 235 }] },
@@ -118,6 +119,46 @@ test('laps without distance keep every column Coros lists that holds a value', (
   assert.deepEqual(tall.lapsAsSent.rows.map(lap => lap.distance), [4.5, 12.75]);
   assert.equal(buildActivity({ label_id: '2', sport_type: 100, sport_name: 'Made-up', local_date: '2030-01-01', distance_m: 2400, duration_s: 740 },
     { lapData: lapResponse() }).lapsAsSent, null);
+});
+
+test('a bouldering session becomes one row per problem, with the rest that followed and a count by grade', () => {
+  const columns = [{ name: 'time', label: 'Time' }, { name: 'avgHr', label: 'Avg. HR' }, { name: 'grade', label: 'Grade' }, { name: 'style', label: 'Style' }];
+  const data = {
+    columns,
+    lapGroups: [{ type: 2, laps: [
+      { mode: 0, grade: 'V2', style: 1, time: 30, avgHr: 120, maxHr: 131, elevGain: 2.5 },
+      { mode: 3, grade: null, style: 1, time: 100, avgHr: 110, elevGain: 0 },
+      { mode: 0, grade: null, style: 255, time: 20, avgHr: 0, elevGain: 2 },
+      { mode: 3, grade: null, style: 0, time: 60, avgHr: 105 },
+      { mode: 3, grade: null, style: 0, time: 15, avgHr: 100 },
+      { mode: 0, grade: 'V10', style: 0, time: 45.5, avgHr: 140, elevGain: 0 },
+      { mode: 0, grade: 'V2', style: 0, time: 25, avgHr: 135, elevGain: 3 },
+    ] }],
+  };
+  const climbs = readClimbs(data);
+  assert.deepEqual(climbs.problems, [
+    { n: 1, grade: 'V2', timeS: 30, restS: 100, avgHr: 120, maxHr: 131, heightM: 2.5 },
+    { n: 2, grade: null, timeS: 20, restS: 75, avgHr: null, maxHr: null, heightM: 2 },
+    { n: 3, grade: 'V10', timeS: 45.5, restS: null, avgHr: 140, maxHr: null, heightM: null },
+    { n: 4, grade: 'V2', timeS: 25, restS: null, avgHr: 135, maxHr: null, heightM: 3 },
+  ]);
+  assert.deepEqual(climbs.grades, [{ grade: 'V2', count: 2 }, { grade: 'V10', count: 1 }, { grade: null, count: 1 }]);
+  assert.equal(climbs.climbTimeS, 120.5);
+  assert.equal(climbs.restTimeS, 175);
+
+  // Without a grade column the laps are not climbs; a rest before the first climb is ignored.
+  assert.equal(readClimbs({ ...data, columns: columns.filter(column => column.name !== 'grade') }), null);
+  assert.equal(readClimbs({ columns, lapGroups: [{ type: 2, laps: [{ mode: 3, time: 50 }] }] }), null);
+  assert.equal(readClimbs({ columns, lapGroups: [] }), null);
+
+  // On the page: only for climbing sports, with the hardest grade and height from the summary.
+  const stored = { label_id: '9', sport_name: 'Made-up', local_date: '2030-01-01', duration_s: 3000, summary: { 'Hardest Grade': 'V10', 'Total Ascent': '21 m', 'Workout Time': '50:00' } };
+  const page = buildActivity({ ...stored, sport_type: 801 }, { lapData: data });
+  assert.equal(page.climbs.problems.length, 4);
+  assert.equal(page.activity.hardestGrade, 'V10');
+  assert.equal(page.activity.elevGainM, 21);
+  assert.deepEqual(page.more, []);
+  assert.equal(buildActivity({ ...stored, sport_type: 100 }, { lapData: data }).climbs, null);
 });
 
 // ── Heart-rate drift ────────────────────────────────────────────────────────
