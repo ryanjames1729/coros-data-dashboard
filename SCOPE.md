@@ -1,0 +1,109 @@
+# Scope: Coros training dashboard
+
+Status: **draft, waiting for Ryan's approval** (Phase 1 gate)
+
+## Problem
+
+The Coros app records good data but does not show training consistency on a calendar, make
+individual workouts easy to compare, or warn when load is building toward an overuse injury.
+This app pulls Ryan's own Coros data into a private, phone-first dashboard that does those
+three things.
+
+## Who uses it
+
+Ryan only. One Coros account, one password-protected dashboard, mostly viewed on a phone.
+
+## Sports covered
+
+Road running, trail running and hiking, cycling, climbing and bouldering, strength and other.
+Every sport counts toward consistency and total load. Running and cycling get the most detail
+because Coros records the most for them.
+
+## v1 must-haves
+
+1. **Coros connection and sync.** Sign in to Coros once from the app (official OAuth, no
+   partner application). The app then syncs new data about once an hour, has a "Sync now"
+   button, and backfills the last 12 months on first connect. The app only ever reads from
+   Coros; it never changes anything in the account.
+2. **Consistency calendar.** Month view and year heatmap, coloured by sport. Current and
+   longest streaks, weekly targets hit or missed, and a tap on any day opens that day's
+   activities.
+3. **Activity deep-dives.** A page per workout: summary numbers, lap table, pace and heart
+   rate by lap, heart-rate drift across the session, and a comparison with similar past
+   workouts in the same sport. Climbing sessions show whatever Coros records for them.
+4. **Over-reaching status with email.** One green / yellow / red status built from short-term
+   vs long-term load, week-over-week ramp, and HRV, resting heart rate and sleep against
+   Ryan's own baseline. The reasons are spelled out in plain words. An email goes out through
+   Gmail when the status gets worse.
+5. **Phone-first home screen behind a password.** Today's status, this week against target,
+   the latest workout, and a breakdown by sport. Works one-handed on a phone and also on a
+   desktop.
+
+## Not in v1
+
+- Recovery trend pages (HRV, sleep and stress charted on their own). The alert uses these
+  signals in v1; the charts come later.
+- Full history older than 12 months (needs the bulk export from Coros Training Hub).
+- Second-by-second charts and route maps from FIT files.
+- Writing to Coros: training plans, workouts, weight entries.
+- AI-written summaries or coaching advice.
+- Phone push notifications, an installable app, Google Chat alerts.
+- More than one user, or other sources such as Strava or Garmin.
+- Personal records, race predictions, gear tracking, weight tracking.
+
+## Constraints
+
+- **Hosting:** Node and Express on Render, data in Supabase, an hourly sync triggered by a
+  GitHub Action. Same pattern as the IT Ticket Board.
+- **Data source:** the official COROS MCP server (`mcp.coros.com`), with OAuth sign-in to
+  Ryan's own account.
+- **Privacy:** this repository is public. No health data, tokens or secrets are ever
+  committed. Tokens live in Supabase and are only used server-side.
+- **Sync manners:** COROS asks for at least an hour between scheduled polls and for narrow
+  queries. The app follows both.
+
+## Acceptance checks
+
+Ryan can run each of these himself on the deployed app.
+
+1. Open the site on a phone without the password: nothing about training is visible.
+2. Enter the password, tap **Connect Coros**, sign in, and land back on the dashboard marked
+   as connected. The last 12 months of activities appear within a few minutes.
+3. Finish a workout and sync the watch. It appears in the dashboard within about an hour, or
+   straight away after **Sync now**.
+4. Compare the last 90 days of the calendar with the Coros app: the same days are filled, and
+   the streak count is right.
+5. Tap a day, open a run, and check the lap table against the Coros app. The pace and heart
+   rate chart and the comparison with similar past runs both show.
+6. The home screen shows a green, yellow or red status with its reasons. **Send test email**
+   delivers an email, and a status that gets worse sends one on its own.
+7. On a phone-width screen there is no sideways scrolling and every screen is reachable with
+   one thumb.
+
+## Open risks
+
+- **The Coros connection is built for AI assistants, not for apps like this.** COROS says it
+  may change the tools and that some return text, not structured data. All Coros calls will
+  sit in one module that keeps the raw responses, so a change means fixing one place.
+- **No "give me everything" call.** Activity queries have no paging or totals, so the backfill
+  walks through the year in small date windows. Anything older needs the bulk export.
+- **Raw workout files are capped at 50 a day.** v1 deep-dives use lap data, which is not
+  capped, and leave second-by-second data for later.
+- **The login token changes on every refresh.** Only the server refreshes it, one request at a
+  time. If it ever lapses, the dashboard asks Ryan to reconnect.
+- **The sign-in grants read and write access;** there is no read-only option. The app keeps a
+  fixed list of read-only tools and refuses to call anything else.
+- **The over-reaching status is a rule of thumb, not medical advice.** Load figures come from
+  heart rate, which undercounts climbing and strength work. For those, v1 leans on session
+  count and duration.
+- **Render's free tier sleeps when idle.** The GitHub Action wakes it for each sync, as on the
+  Ticket Board.
+- **Not yet tested against the live service.** The plan rests on COROS's published guides.
+  The first build milestone is a small connection test that records real responses before
+  anything is built on top of them.
+
+## Size
+
+**M: several sessions.** There are five separate pieces (sign-in and sync, storage, calendar,
+deep-dives, alert rules and email) and a deployment, likely 20 to 25 files. None is hard on
+its own, but the Coros connection is new and unproven, so it gets its own milestone first.
