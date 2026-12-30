@@ -160,6 +160,9 @@ export function createApp({
       ok: true,
       database: await db.check(),
       coros: await corosAuth.status(),
+      // Which commit is running, where the host says (Render does), to tell whether a deploy
+      // has happened.
+      version: /^[0-9a-f]{7,40}$/.test(env.RENDER_GIT_COMMIT || '') ? env.RENDER_GIT_COMMIT.slice(0, 7) : null,
     });
   });
 

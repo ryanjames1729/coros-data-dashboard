@@ -144,6 +144,16 @@ function sentTable({ columns, rows }) {
         el(index === 0 ? 'th' : 'td', index === 0 ? { scope: 'row' } : {}, sentValue(column.name, row[column.name]))))))));
 }
 
+// A file of Coros's own answers about this workout, for checking what the page leaves out.
+function downloadCard(id) {
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Missing something?'),
+    el('p', { className: 'muted small' },
+      'If the Coros app shows something this page does not, this file has everything Coros sends for the workout. '
+      + 'It holds your own data, so share it only by hand.'),
+    el('a', { className: 'button', href: `/api/activities/${id}/sample`, download: '' }, 'Download Coros data'));
+}
+
 function lapsCard(page, measure) {
   const { laps, hasLaps } = page;
   if (laps.length === 0) {
@@ -156,7 +166,7 @@ function lapsCard(page, measure) {
   if (page.lapsAsSent) {
     return el('section', { className: 'card stack' },
       el('h2', {}, 'Laps'),
-      lapCharts(page, measure),
+      page.lapsAsSent.columns.some(column => column.name === 'avgHr') ? lapCharts({ ...page, laps: laps.map(lap => ({ ...lap, speedMps: null })) }, measure) : null,
       el('p', { className: 'muted small' }, 'Every column Coros records for this kind of workout, under Coros\u2019s own headings.'),
       sentTable(page.lapsAsSent));
   }
@@ -270,9 +280,6 @@ export async function activity(id, { back }) {
     lapsCard(page, measure),
     moving && driftCard(page, measure),
     similarCard(page, measure),
-    el('p', { className: 'muted small footnote' },
-      'Something the Coros app shows that is missing here? ',
-      el('a', { href: `/api/activities/${id}/sample`, download: '' }, 'Download what Coros sends for this workout'),
-      ' to check. The file holds your own data, so share it only by hand.'),
+    downloadCard(id),
   ].filter(Boolean);
 }

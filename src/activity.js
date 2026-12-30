@@ -6,6 +6,7 @@
 // section fetches a workout's laps from Coros the first time it is opened.
 
 import { toView, addDays } from './metrics.js';
+import { sportGroup } from '../config/sports.js';
 import { readText, parseActivitySummary, parseLapData } from './coros/parsers.js';
 import { summaryPatch, isResponseProblem } from './sync.js';
 
@@ -41,8 +42,9 @@ function recordedGroup(data) {
 }
 
 // The laps as Coros lays them out for the sport: every column it lists that holds a value in
-// at least one lap, under Coros's own heading. Used for sports whose laps have no distance
-// (climbing, strength), where the columns that matter differ from sport to sport.
+// at least one lap, under Coros's own heading. Used for climbing, strength and any other
+// workout whose laps are not stretches of distance, where the columns that matter differ from
+// sport to sport. Distance sent in centimetres is given in metres.
 //   -> { columns: [{ name, label }], rows: [{ <name>: value }] }, or null without laps
 export function lapsAsSent(data) {
   const recorded = recordedGroup(data);
@@ -51,14 +53,23 @@ export function lapsAsSent(data) {
     && (typeof value === 'number' || typeof value === 'string');
   const listed = (Array.isArray(data.columns) ? data.columns : [])
     .filter(column => column && typeof column.name === 'string');
+  const inCm = column => /\(cm\)/i.test(column.label || '');
   const columns = listed
     .filter(column => recorded.laps.some(lap => filled(lap[column.name])))
-    .map(column => ({ name: column.name, label: String(column.label || column.name) }));
+    .map(column => ({
+      name: column.name,
+      label: inCm(column) ? String(column.label).replace(/\(cm\)/i, '(m)') : String(column.label || column.name),
+      scale: inCm(column) ? 0.01 : 1,
+    }));
   if (columns.length === 0) return null;
+  const value = (lap, column) => {
+    const sent = lap[column.name];
+    if (!filled(sent)) return null;
+    return typeof sent === 'number' && column.scale !== 1 ? Math.round(sent * column.scale * 100) / 100 : sent;
+  };
   return {
-    columns,
-    rows: recorded.laps.map(lap => Object.fromEntries(
-      columns.map(column => [column.name, filled(lap[column.name]) ? lap[column.name] : null]))),
+    columns: columns.map(({ name, label }) => ({ name, label })),
+    rows: recorded.laps.map(lap => Object.fromEntries(columns.map(column => [column.name, value(lap, column)]))),
   };
 }
 
@@ -198,8 +209,10 @@ export function buildActivity(row, { lapData = null, rows = [] } = {}) {
     },
     more: Object.entries(summary).filter(([label]) => !SHOWN_ELSEWHERE.test(label)).map(([label, value]) => ({ label, value })),
     laps,
-    // Laps without distance are shown column by column as Coros sends them.
-    lapsAsSent: laps.length > 0 && laps.every(lap => lap.distanceM === null) ? lapsAsSent(lapData) : null,
+    // Climbing, strength and anything else whose laps are not stretches of distance are shown
+    // column by column as Coros sends them.
+    lapsAsSent: laps.length > 0 && (['climb', 'other'].includes(sportGroup(row.sport_type)) || laps.every(lap => lap.distanceM === null))
+      ? lapsAsSent(lapData) : null,
     hasLaps: lapData !== null,
     drift: lapData ? heartRateDrift(laps) : { pct: null, reason: 'no_laps' },
     similar: similarWorkouts(row, rows),

@@ -102,9 +102,20 @@ test('laps without distance keep every column Coros lists that holds a value', (
   assert.equal(lapsAsSent({ lapGroups: [{ type: -1, laps: [{ time: 5 }] }] }), null);
   assert.equal(lapsAsSent({ lapGroups: [{ type: 2, laps: [{ time: 5 }] }] }), null, 'no column list, nothing to show');
 
-  // The page uses this layout only when no lap has a distance.
+  // The page uses this layout for climbing and strength, and whenever no lap has a distance.
   const climb = buildActivity({ label_id: '1', sport_type: 801, sport_name: 'Made-up', local_date: '2030-01-01', duration_s: 235 }, { lapData: data });
   assert.equal(climb.lapsAsSent.columns.length, 4);
+  assert.equal(buildActivity({ label_id: '3', sport_type: 100, sport_name: 'Made-up', local_date: '2030-01-01', duration_s: 235 }, { lapData: data })
+    .lapsAsSent.columns.length, 4);
+
+  // A climbing session whose laps carry a distance (the height climbed) still gets every
+  // column, with the distance in metres instead of centimetres.
+  const withHeight = structuredClone(data);
+  withHeight.lapGroups[0].laps[0].distance = 450;
+  withHeight.lapGroups[0].laps[1].distance = 1275;
+  const tall = buildActivity({ label_id: '4', sport_type: 801, sport_name: 'Made-up', local_date: '2030-01-01', duration_s: 235 }, { lapData: withHeight });
+  assert.deepEqual(tall.lapsAsSent.columns.map(column => column.label), ['Lap', 'Distance (m)', 'Time', 'Avg. HR', 'Made-up column']);
+  assert.deepEqual(tall.lapsAsSent.rows.map(lap => lap.distance), [4.5, 12.75]);
   assert.equal(buildActivity({ label_id: '2', sport_type: 100, sport_name: 'Made-up', local_date: '2030-01-01', distance_m: 2400, duration_s: 740 },
     { lapData: lapResponse() }).lapsAsSent, null);
 });

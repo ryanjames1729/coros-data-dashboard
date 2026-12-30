@@ -185,10 +185,10 @@ recent similar workouts.
   first visit takes a moment longer. This needs the `activity_laps` table: run
   [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor once more after
   updating (it is safe to run again; it only adds what is missing).
-- **Climbing and strength** laps have no distance, so their lap table shows every column Coros
-  records for that kind of workout, under Coros's own headings.
-- If the Coros app shows something a workout page does not, the link at the foot of the page
-  downloads what Coros sends for that workout (three read-only requests). The file holds your
+- **Climbing and strength** laps are not stretches of distance, so their lap table shows every
+  column Coros records for that kind of workout, under Coros's own headings.
+- If the Coros app shows something a workout page does not, the **Download Coros data** button
+  at the foot of the page saves what Coros sends for that workout (three read-only requests). The file holds your
   own data: share it by hand and keep it out of the repository (`*.samplepack.json` is ignored
   by git).
 - **Heart-rate drift** compares the distance covered per heartbeat in the first half of the
@@ -204,6 +204,9 @@ recent similar workouts.
 
 The logic is in [`src/activity.js`](src/activity.js); the charts use
 [Chart.js](https://www.chartjs.org/) (MIT licence), served from the app's own copy.
+
+**Which version is running?** On Render, the foot of the Settings screen shows the first seven
+characters of the deployed commit, to compare with the latest commit on GitHub.
 
 ## Running it locally
 

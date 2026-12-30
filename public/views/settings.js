@@ -305,5 +305,6 @@ export async function settings({ signOut, rerender }) {
     syncStatus && syncCard(setup.coros.state === 'connected', syncStatus),
     target && targetCard(target.days),
     signOutButton,
+    setup.version && el('p', { className: 'muted small footnote' }, `Version ${setup.version}`),
   ].filter(Boolean);
 }
