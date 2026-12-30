@@ -8,8 +8,8 @@ Ideas that came up during the build and are not in [SCOPE.md](SCOPE.md). None of
   is active days of any sport.
 - **Different weekly targets for different periods.** A change to the target currently applies
   to every past week as well.
-- **More on the workout page from Coros's activity detail:** weather, recovery heart rate after
-  the session, and the routes of a climbing session.
+- **More on the workout page from Coros's activity detail:** weather and recovery heart rate
+  after the session.
 - **Heart-rate drift from exact halves.** Drift is worked out from laps, sharing out the lap
   that crosses half-way. Coros can also answer for an exact time window, which would be more
   precise for workouts with few, long laps (at the cost of two more requests per workout).

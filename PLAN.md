@@ -191,8 +191,12 @@ current every hour.
     nothing from outside addresses.
   - Checked against one real response (a ride). The lap format of runs and climbing sessions
     was not in the sample pack, so those are built from the same format and need Ryan's check.
-  - Weather, recovery heart rate and climbing routes from Coros's activity detail are not
-    shown; see [LATER.md](LATER.md).
+  - Weather and recovery heart rate from Coros's activity detail are not shown; see
+    [LATER.md](LATER.md).
+  - After Ryan's check (runs and rides matched; a bouldering session showed laps but not the
+    grade of each climb): laps without distance now show every column Coros sends, and each
+    workout page can download Coros's raw answers. Whether the grade arrives in the lap columns
+    or only in the activity detail is open until a real bouldering sample is seen.
 
 ### M6 Recovery trends
 

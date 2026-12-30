@@ -32,12 +32,40 @@ function distanceScale(data, laps, activityDistanceM) {
   return 1;
 }
 
-// Turns the stored lap response into plain laps. Coros groups laps (recorded laps, and a
-// one-lap total); the recorded group with the most laps is the one shown.
+// Coros groups laps (recorded laps, and a one-lap total). The recorded group with the most
+// laps is the one shown.
+function recordedGroup(data) {
+  const groups = Array.isArray(data?.lapGroups) ? data.lapGroups : [];
+  return groups.filter(group => group.type !== -1 && Array.isArray(group.laps) && group.laps.length > 0)
+    .sort((a, b) => b.laps.length - a.laps.length)[0] || null;
+}
+
+// The laps as Coros lays them out for the sport: every column it lists that holds a value in
+// at least one lap, under Coros's own heading. Used for sports whose laps have no distance
+// (climbing, strength), where the columns that matter differ from sport to sport.
+//   -> { columns: [{ name, label }], rows: [{ <name>: value }] }, or null without laps
+export function lapsAsSent(data) {
+  const recorded = recordedGroup(data);
+  if (!recorded) return null;
+  const filled = value => value !== null && value !== undefined && value !== '' && value !== 0
+    && (typeof value === 'number' || typeof value === 'string');
+  const listed = (Array.isArray(data.columns) ? data.columns : [])
+    .filter(column => column && typeof column.name === 'string');
+  const columns = listed
+    .filter(column => recorded.laps.some(lap => filled(lap[column.name])))
+    .map(column => ({ name: column.name, label: String(column.label || column.name) }));
+  if (columns.length === 0) return null;
+  return {
+    columns,
+    rows: recorded.laps.map(lap => Object.fromEntries(
+      columns.map(column => [column.name, filled(lap[column.name]) ? lap[column.name] : null]))),
+  };
+}
+
+// Turns the stored lap response into plain laps.
 export function readLaps(data, activityDistanceM = null) {
   const groups = Array.isArray(data?.lapGroups) ? data.lapGroups : [];
-  const recorded = groups.filter(group => group.type !== -1 && Array.isArray(group.laps) && group.laps.length > 0)
-    .sort((a, b) => b.laps.length - a.laps.length)[0];
+  const recorded = recordedGroup(data);
   const total = groups.find(group => group.type === -1 && Array.isArray(group.laps) && group.laps.length > 0);
   const maxHr = positive(total?.laps[0]?.maxHr);
   if (!recorded) return { laps: [], maxHr };
@@ -170,6 +198,8 @@ export function buildActivity(row, { lapData = null, rows = [] } = {}) {
     },
     more: Object.entries(summary).filter(([label]) => !SHOWN_ELSEWHERE.test(label)).map(([label, value]) => ({ label, value })),
     laps,
+    // Laps without distance are shown column by column as Coros sends them.
+    lapsAsSent: laps.length > 0 && laps.every(lap => lap.distanceM === null) ? lapsAsSent(lapData) : null,
     hasLaps: lapData !== null,
     drift: lapData ? heartRateDrift(laps) : { pct: null, reason: 'no_laps' },
     similar: similarWorkouts(row, rows),
@@ -244,5 +274,25 @@ export function createActivityReader({ client, db, now = Date.now }) {
     return { row: await db.getActivity(labelId), lapData: await db.getLaps(labelId), notice };
   }
 
-  return { load };
+  // Coros's own answers about one workout, word for word, as a file to look at when the page
+  // does not show something the Coros app does. Three read-only requests.
+  async function sample(labelId) {
+    const row = await db.getActivity(labelId);
+    if (!row) return null;
+    const args = { labelId: row.label_id, sportType: row.sport_type };
+    const samples = [];
+    await client.withSession(async session => {
+      for (const tool of ['queryActivitySummary', 'queryActivityLapData', 'queryActivityDetail']) {
+        try {
+          samples.push({ tool, args, ok: true, result: await session.callTool(tool, args) });
+        } catch (err) {
+          if (!isResponseProblem(err)) throw err;
+          samples.push({ tool, args, ok: false, error: err.message });
+        }
+      }
+    });
+    return { createdAt: new Date(now()).toISOString(), sportType: row.sport_type, sportName: row.sport_name, samples };
+  }
+
+  return { load, sample };
 }

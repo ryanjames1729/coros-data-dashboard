@@ -152,15 +152,36 @@ export function createFakeAccount({ today = '2030-03-10', firstDay = '2028-01-01
               });
             });
           }
+          // Climbing: a lap per attempt, with a column only that sport has. The column here is
+          // invented; it stands for whatever Coros lists.
+          if (a.sportType === 801) {
+            const attempts = 6;
+            for (let index = 0; index < attempts; index += 1) {
+              laps.push({
+                lapIndex: index + 1, distance: 0, time: Math.round(a.durationS / attempts) - index, totalLength: 0,
+                avgHr: a.avgHr - 4 + index, maxHr: a.avgHr + 8 + index, exampleExtra: `X${(index % 3) + 1}`, mode: 1,
+              });
+            }
+          }
           return {
             source: 'activityDetail', labelId: a.labelId, sportType: a.sportType,
-            columns: [{ name: 'distance', label: 'Distance (cm)' }, { name: 'time', label: 'Time' }, { name: 'avgHr', label: 'Avg. HR' }],
+            columns: [
+              { name: 'lapIndex', label: 'Lap' }, { name: 'distance', label: 'Distance (cm)' }, { name: 'time', label: 'Time' },
+              { name: 'avgHr', label: 'Avg. HR' }, { name: 'maxHr', label: 'Max Heart Rate' },
+              { name: 'exampleExtra', label: 'Example extra' }, { name: 'avgPower', label: 'Avg. Power' },
+            ],
             lapGroups: [
               ...(laps.length ? [{ type: 2, fastLapIndexList: [], laps }] : []),
               { type: -1, lapDistance: 0, laps: [total] },
             ],
             sportDataDetails: [],
           };
+        }
+
+        case 'queryActivityDetail': {
+          const a = account.find(args.labelId);
+          if (!a) return null;
+          return [`Activity detail ${a.labelId} (${a.sportName})`, 'Devices: Made-up Watch, type 1', 'Gear: not available'].join('\n');
         }
 
         case 'queryDailyHealthData': {

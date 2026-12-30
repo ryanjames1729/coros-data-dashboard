@@ -211,6 +211,24 @@ export function createApp({
     } catch (err) { next(err); }
   });
 
+  // What Coros says about one workout, as a download. It holds the owner's data, so it is for
+  // sharing by hand, never for the repository.
+  app.get('/api/activities/:id/sample', async (req, res) => {
+    try {
+      const pack = /^\d{1,40}$/.test(req.params.id) ? await activityReader.sample(req.params.id) : null;
+      if (!pack) return res.status(404).json({ ok: false, code: 'not_found', error: 'That workout is not stored here.' });
+      res.set('Content-Disposition', `attachment; filename="coros-workout-${pack.createdAt.slice(0, 10)}.samplepack.json"`);
+      res.type('application/json').send(JSON.stringify(pack, null, 2));
+    } catch (err) {
+      const notConnected = err.code === 'not_connected';
+      if (!notConnected) console.error(`Workout sample failed: ${err.message}`);
+      res.status(notConnected ? 409 : 502).json({
+        ok: false, code: notConnected ? 'not_connected' : 'coros_unreachable',
+        error: notConnected ? 'Coros is not connected. Connect it from Settings first.' : 'Coros could not be reached just now. Try again in a minute.',
+      });
+    }
+  });
+
   app.get('/api/weekly-target', async (req, res, next) => {
     try {
       res.json({ ok: true, days: await weeklyTarget() });

@@ -125,6 +125,25 @@ function lapTable(laps, measure) {
         climbs && cell(lap.elevGainM === null ? null : formatElevation(lap.elevGainM).replace(/ \D+$/, '')))))));
 }
 
+// Laps as Coros lays them out, for sports without distance. Times are shown as clock times;
+// everything else is shown as sent.
+const CLOCK_COLUMNS = new Set(['time', 'totalLength', 'restTime', 'totalTime']);
+
+function sentValue(name, value) {
+  if (value === null) return '–';
+  if (typeof value !== 'number') return value;
+  if (CLOCK_COLUMNS.has(name)) return formatClock(value);
+  return String(Math.round(value * 100) / 100);
+}
+
+function sentTable({ columns, rows }) {
+  return el('div', { className: 'table-scroll' },
+    el('table', { className: 'laps' },
+      el('thead', {}, el('tr', {}, columns.map(column => el('th', { scope: 'col' }, column.label)))),
+      el('tbody', {}, rows.map(row => el('tr', {}, columns.map((column, index) =>
+        el(index === 0 ? 'th' : 'td', index === 0 ? { scope: 'row' } : {}, sentValue(column.name, row[column.name]))))))));
+}
+
 function lapsCard(page, measure) {
   const { laps, hasLaps } = page;
   if (laps.length === 0) {
@@ -133,6 +152,13 @@ function lapsCard(page, measure) {
       el('p', { className: 'muted' }, hasLaps
         ? 'Coros recorded no laps for this workout.'
         : 'The laps for this workout have not been fetched from Coros yet.'));
+  }
+  if (page.lapsAsSent) {
+    return el('section', { className: 'card stack' },
+      el('h2', {}, 'Laps'),
+      lapCharts(page, measure),
+      el('p', { className: 'muted small' }, 'Every column Coros records for this kind of workout, under Coros\u2019s own headings.'),
+      sentTable(page.lapsAsSent));
   }
   return el('section', { className: 'card stack' },
     el('h2', {}, 'Laps'),
@@ -244,5 +270,9 @@ export async function activity(id, { back }) {
     lapsCard(page, measure),
     moving && driftCard(page, measure),
     similarCard(page, measure),
+    el('p', { className: 'muted small footnote' },
+      'Something the Coros app shows that is missing here? ',
+      el('a', { href: `/api/activities/${id}/sample`, download: '' }, 'Download what Coros sends for this workout'),
+      ' to check. The file holds your own data, so share it only by hand.'),
   ].filter(Boolean);
 }

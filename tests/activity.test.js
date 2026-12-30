@@ -8,7 +8,7 @@ import { createDb } from '../src/db.js';
 import { runSync } from '../src/sync.js';
 import { parseLapData, ParseError } from '../src/coros/parsers.js';
 import {
-  readLaps, heartRateDrift, similarWorkouts, buildActivity, createActivityReader, RETRY_AFTER_MS,
+  readLaps, lapsAsSent, heartRateDrift, similarWorkouts, buildActivity, createActivityReader, RETRY_AFTER_MS,
 } from '../src/activity.js';
 import { createFakeAccount, standInClient } from './fixtures/fake-account.js';
 
@@ -72,6 +72,41 @@ test('missing lap values stay empty rather than becoming zero', () => {
   assert.equal(only.avgHr, null);
   assert.equal(only.speedMps, null);
   assert.equal(only.timeS, 600);
+});
+
+test('laps without distance keep every column Coros lists that holds a value', () => {
+  const data = {
+    columns: [
+      { name: 'lapIndex', label: 'Lap' }, { name: 'distance', label: 'Distance (cm)' }, { name: 'time', label: 'Time' },
+      { name: 'avgHr', label: 'Avg. HR' }, { name: 'madeUp', label: 'Made-up column' }, { name: 'avgPower', label: 'Avg. Power' },
+      { name: 'nested', label: 'Nested' }, null, { label: 'No name' },
+    ],
+    lapGroups: [
+      { type: 2, laps: [
+        { lapIndex: 1, distance: 0, time: 95, avgHr: 120, madeUp: 'A', nested: { a: 1 }, unlisted: 7 },
+        { lapIndex: 2, distance: 0, time: 140, avgHr: 0, madeUp: '', nested: [1] },
+      ] },
+      { type: -1, laps: [{ lapIndex: 1, time: 235 }] },
+    ],
+  };
+  assert.deepEqual(lapsAsSent(data), {
+    columns: [
+      { name: 'lapIndex', label: 'Lap' }, { name: 'time', label: 'Time' },
+      { name: 'avgHr', label: 'Avg. HR' }, { name: 'madeUp', label: 'Made-up column' },
+    ],
+    rows: [
+      { lapIndex: 1, time: 95, avgHr: 120, madeUp: 'A' },
+      { lapIndex: 2, time: 140, avgHr: null, madeUp: null },
+    ],
+  });
+  assert.equal(lapsAsSent({ lapGroups: [{ type: -1, laps: [{ time: 5 }] }] }), null);
+  assert.equal(lapsAsSent({ lapGroups: [{ type: 2, laps: [{ time: 5 }] }] }), null, 'no column list, nothing to show');
+
+  // The page uses this layout only when no lap has a distance.
+  const climb = buildActivity({ label_id: '1', sport_type: 801, sport_name: 'Made-up', local_date: '2030-01-01', duration_s: 235 }, { lapData: data });
+  assert.equal(climb.lapsAsSent.columns.length, 4);
+  assert.equal(buildActivity({ label_id: '2', sport_type: 100, sport_name: 'Made-up', local_date: '2030-01-01', distance_m: 2400, duration_s: 740 },
+    { lapData: lapResponse() }).lapsAsSent, null);
 });
 
 // ── Heart-rate drift ────────────────────────────────────────────────────────
@@ -324,6 +359,27 @@ test('the workout address needs a session, and gives laps, drift and similar wor
     assert.equal(missing.status, 404);
     assert.equal((await missing.json()).code, 'not_found');
   }
+});
+
+test('a workout\u2019s Coros answers can be downloaded, with a session, using read-only requests', async t => {
+  const { db, client, base, cookie, close } = await served();
+  t.after(close);
+  const target = [...db.activities.values()][0];
+
+  assert.equal((await fetch(`${base}/api/activities/${target.label_id}/sample`)).status, 401);
+  const response = await fetch(`${base}/api/activities/${target.label_id}/sample`, { headers: { cookie } });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-disposition'), /attachment; filename="coros-workout-.*\.samplepack\.json"/);
+  const pack = await response.json();
+  assert.deepEqual(pack.samples.map(sample => sample.tool), ['queryActivitySummary', 'queryActivityLapData', 'queryActivityDetail']);
+  assert.ok(pack.samples.every(sample => sample.ok));
+  assert.deepEqual(client.calls.map(call => call.name), ['queryActivitySummary', 'queryActivityLapData', 'queryActivityDetail']);
+
+  assert.equal((await fetch(`${base}/api/activities/999/sample`, { headers: { cookie } })).status, 404);
+  client.failOnCall = client.calls.length + 1;
+  const failed = await fetch(`${base}/api/activities/${target.label_id}/sample`, { headers: { cookie } });
+  assert.equal(failed.status, 502);
+  assert.equal((await failed.json()).code, 'coros_unreachable');
 });
 
 test('the charting library is served from this app', async t => {

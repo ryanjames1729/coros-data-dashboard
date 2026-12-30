@@ -423,3 +423,5 @@ th:first-child { text-align: left; }
 .compare tbody th { font-weight: 400; color: var(--muted); white-space: normal; }
 
 .hero.drift strong { font-size: 2.4rem; }
+
+.footnote a { color: var(--accent); }

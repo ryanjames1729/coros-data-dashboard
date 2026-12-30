@@ -165,6 +165,12 @@ recent similar workouts.
   first visit takes a moment longer. This needs the `activity_laps` table: run
   [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor once more after
   updating (it is safe to run again; it only adds what is missing).
+- **Climbing and strength** laps have no distance, so their lap table shows every column Coros
+  records for that kind of workout, under Coros's own headings.
+- If the Coros app shows something a workout page does not, the link at the foot of the page
+  downloads what Coros sends for that workout (three read-only requests). The file holds your
+  own data: share it by hand and keep it out of the repository (`*.samplepack.json` is ignored
+  by git).
 - **Heart-rate drift** compares the distance covered per heartbeat in the first half of the
   session (by time) with the second half. +5% means 5% less distance per heartbeat in the
   second half. It needs at least 4 laps, each with distance and heart rate. Hills, stops and
