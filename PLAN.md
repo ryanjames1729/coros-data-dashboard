@@ -427,6 +427,16 @@ that reads them together, the way heart-rate drift does.
     rate and threshold pace Coros sends (the latest on or before the day of the run), using
     the percentage bands on the Coros app's Heart Rate Zone (lactate threshold) and Pace
     Zone screens. The edges are shown on the page so they can be checked against the app.
+    The bands, as shares of the threshold (for pace, of threshold speed):
+
+    | Zone | Heart rate | Pace |
+    |---|---|---|
+    | 1 Recovery | under 80% | under 73% |
+    | 2 Aerobic Endurance | 80 to 90% | 73 to 86% |
+    | 3 Aerobic Power | 91 to 95% | 87 to 93% |
+    | 4 Threshold | 96 to 102% | 94 to 102% |
+    | 5 Anaerobic Endurance | 103 to 106% | 103 to 113% |
+    | 6 Anaerobic Power | over 106% | over 113% |
   - **A fifth read on the run's analysis card: do the zones agree?** Each lap is placed in a
     pace zone by its effort pace and in a heart-rate zone by its average heart rate. Time in
     each zone by pace and by heart rate sits side by side, with a sentence such as "pace
