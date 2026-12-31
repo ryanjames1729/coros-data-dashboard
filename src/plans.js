@@ -40,9 +40,7 @@ export function checkPlan(input, { today }) {
   const distanceM = input.distanceM ?? null;
   const durationS = input.durationS ?? null;
 
-  if (typeof day !== 'string' || !isDay(day) || new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day) {
-    return fail('The day is not a date.');
-  }
+  if (!isDay(day)) return fail('The day is not a date.');   // isDay refuses anything but a real YYYY-MM-DD date
   if (day < today) return fail('That day has passed. A plan is for today or later.');
   if (day > addDays(today, PLAN_AHEAD_DAYS)) return fail('That is more than a year ahead.');
   if (typeof sport !== 'string' || !SPORT_NAMES.has(sport)) return fail('Choose one of the five sports.');

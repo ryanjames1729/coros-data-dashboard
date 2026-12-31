@@ -439,7 +439,9 @@ function zoneTimeCard(data, weeksShown) {
   if (!zoneTime.hasData) {
     return el('section', { className: 'card stack' },
       el('h2', {}, 'Time in zone'),
-      el('p', { className: 'muted' }, 'No workout has its time in each heart-rate zone worked out yet.'),
+      el('p', { className: 'muted' }, zoneTime.needsSchema
+        ? 'Time in zone needs a database update first: run supabase/schema.sql in the Supabase SQL editor. The sync then works it out, a few workouts each hour.'
+        : 'No workout has its time in each heart-rate zone worked out yet.'),
       still);
   }
 

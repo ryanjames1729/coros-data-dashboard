@@ -203,6 +203,7 @@ test('the status addresses need a session and answer from what is stored', async
   assert.deepEqual(history.weeks[0].reasons, [{ key: 'loadRatio', name: 'Load ratio', days: 1, worst: 'yellow' }]);
   assert.deepEqual(history.totals, { green: 9, yellow: 1, red: 0 });
   assert.equal(history.intensityChanged, 0);
+  assert.deepEqual(history.zoneWeeks, {}, 'no week has zone times in this made-up year');
   assert.deepEqual([history.hardZones.key, history.hardZones.state], ['intensity', 'unknown'], 'today\'s hard-zone check comes with it');
   assert.deepEqual(history.rules.intensity, { hardSharePct: 50, minMinutes: 90, days: 7 });
 });

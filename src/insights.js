@@ -321,16 +321,18 @@ export function cadenceTrend(rows, { today, days = INSIGHT_DAYS } = {}) {
 // added up by Monday-to-Sunday week over the same weeks as weeklyVolume. `pct` is the share of
 // the week's counted time in the hard zones; null for a week with too little counted time to
 // judge, by the same minimum the status uses for its 7 days. `waiting` is how many workouts
-// with a heart rate have no zone times yet.
+// with a heart rate have no zone times yet. `needsSchema` is true when no workout carries
+// the column at all: the database has not had it added, so nothing is being worked out.
 //   -> { weeks: [{ start, inProgress, seconds: [×6], totalS, hardS, pct, over }], recent,
-//        limitPct, minMinutes, hardZone, zones: [{ zone, name }], waiting, hasData }
+//        limitPct, minMinutes, hardZone, zones: [{ zone, name }], waiting, needsSchema, hasData }
 export function zoneWeeks(rows, { today, weeks = VOLUME_WEEKS, limits = THRESHOLDS.intensity } = {}) {
   const usable = rows.filter(row => isDay(row.local_date) && row.local_date <= today);
   const shape = {
     limitPct: limits.hardSharePct, minMinutes: limits.minMinutes, hardZone: HARD_ZONE,
     zones: ZONES.map(({ n, name }) => ({ zone: n, name })),
   };
-  if (usable.length === 0) return { weeks: [], recent: null, ...shape, waiting: 0, hasData: false };
+  if (usable.length === 0) return { weeks: [], recent: null, ...shape, waiting: 0, needsSchema: false, hasData: false };
+  const needsSchema = !usable.some(row => row.hr_zone_s !== undefined);
   const thisWeek = weekStart(today);
   const firstStored = weekStart(usable.reduce((first, row) => (row.local_date < first ? row.local_date : first), today));
   const earliest = addDays(thisWeek, -7 * (weeks - 1));
@@ -361,7 +363,7 @@ export function zoneWeeks(rows, { today, weeks = VOLUME_WEEKS, limits = THRESHOL
   const whole = list.filter(week => !week.inProgress).slice(-AVERAGE_WEEKS);
   const sums = whole.reduce((total, week) => total.map((value, index) => value + week.seconds[index]), new Array(ZONES.length).fill(0));
   const recent = whole.length === AVERAGE_WEEKS ? judged(sums) : null;
-  return { weeks: list, recent, ...shape, waiting, hasData: list.some(week => week.totalS > 0) };
+  return { weeks: list, recent, ...shape, waiting: needsSchema ? 0 : waiting, needsSchema, hasData: list.some(week => week.totalS > 0) };
 }
 
 // ── What the Insights screen asks for ───────────────────────────────────────

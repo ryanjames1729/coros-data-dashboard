@@ -267,6 +267,7 @@ test('time in zone adds up by week, with the hard share judged only on enough ti
   assert.deepEqual([result.weeks[1].totalS, result.weeks[1].pct, result.weeks[1].over], [3600, null, false]);
   assert.deepEqual([result.weeks[2].inProgress, result.weeks[2].pct, result.weeks[2].over], [true, 51, true], 'just over half never reads as 50%');
   assert.equal(result.waiting, 2);
+  assert.equal(result.needsSchema, false);
   assert.equal(result.recent, null, 'needs four whole weeks');
   assert.deepEqual([result.limitPct, result.minMinutes, result.hardZone, result.hasData], [50, 90, 3, true]);
   assert.deepEqual(result.zones.map(entry => entry.zone), [1, 2, 3, 4, 5, 6]);
@@ -277,6 +278,9 @@ test('time in zone adds up by week, with the hard share judged only on enough ti
 
   assert.deepEqual(zoneWeeks([], { today: '2030-03-10' }).weeks, []);
   assert.equal(zoneWeeks([row('n', '2030-03-05', null)], { today: '2030-03-10' }).hasData, false);
+  // A database without the column: nothing is waiting, because nothing can be worked out yet.
+  const before = zoneWeeks([row('p', '2030-03-05', undefined), row('q', '2030-03-06', undefined)], { today: '2030-03-10' });
+  assert.deepEqual([before.needsSchema, before.waiting, before.hasData], [true, 0, false]);
 });
 
 test('the Insights page holds all three and says when there is nothing', () => {

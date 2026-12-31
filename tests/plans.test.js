@@ -149,7 +149,10 @@ const ENV = { DASHBOARD_PASSWORD: 'a made-up password', SESSION_SECRET: 'a made-
 
 async function site(t) {
   const db = createDb({});
-  const app = createApp({ env: ENV, db, now: () => Date.parse(`${TODAY}T15:00:00Z`) });
+  // Any request the server makes to the outside world is noted here, and refused.
+  const outbound = [];
+  const fetchFn = async (...args) => { outbound.push(String(args[0])); throw new Error('no network in tests'); };
+  const app = createApp({ env: ENV, db, fetchFn, now: () => Date.parse(`${TODAY}T15:00:00Z`) });
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -163,7 +166,7 @@ async function site(t) {
     });
     return { status: response.status, body: await response.json() };
   };
-  return { db, call };
+  return { db, call, outbound };
 }
 
 test('the plan addresses refuse a visitor with no session, and the hourly job', async t => {
@@ -258,7 +261,14 @@ test('a database without the plans table lists nothing and says how to add it wh
   assert.match(answer.body.error, /supabase\/schema\.sql/);
 });
 
-test('plans are the dashboard\'s own: nothing in the Coros tool list can write', () => {
+test('plans are the dashboard\'s own: adding, changing, listing and deleting one sends nothing anywhere', async t => {
+  const { call, outbound } = await site(t);
+  const { body } = await call('POST', '/api/plans', { day: TODAY, sport: 'run', distanceM: 5000, zone: 2 });
+  await call('GET', '/api/plans');
+  await call('PUT', `/api/plans/${body.id}`, { day: TOMORROW, sport: 'bike', durationS: 3600 });
+  await call('DELETE', `/api/plans/${body.id}`);
+  assert.deepEqual(outbound, [], 'no request left the server');
+  // And the only Coros tools the app may call at all are ones that read.
   assert.ok(READ_ONLY_TOOLS.length > 0);
   assert.ok(READ_ONLY_TOOLS.every(name => /^(query|get|list)/i.test(name)), READ_ONLY_TOOLS.join(', '));
 });

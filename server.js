@@ -52,7 +52,7 @@ import { buildActivity, createActivityReader, pickSimilar, runFigures, SIMILAR_D
 import { thresholdsOn, TRAIL_RUN } from './src/zones.js';
 import { statusFor, replay } from './src/status.js';
 import { createAlerts } from './src/alerts.js';
-import { buildInsights, ratioSeries, clampCadence, CADENCE_MIN, CADENCE_MAX } from './src/insights.js';
+import { buildInsights, ratioSeries, zoneWeeks, clampCadence, CADENCE_MIN, CADENCE_MAX } from './src/insights.js';
 import { THRESHOLDS } from './config/thresholds.js';
 import { sportGroup, SPORT_GROUPS } from './config/sports.js';
 import { checkPlan, judgePlans, planRules, MAX_PLANS_PER_DAY } from './src/plans.js';
@@ -292,6 +292,9 @@ export function createApp({
       res.json({
         ok: true, today, ...replay({ activities, daily, today }), rules: THRESHOLDS,
         hardZones: current.checks.find(check => check.key === 'intensity') || null,
+        // Each week's share of workout time in the hard zones, by the week's Monday.
+        zoneWeeks: Object.fromEntries(zoneWeeks(activities, { today }).weeks.filter(week => week.totalS > 0)
+          .map(({ start, totalS, pct, over }) => [start, { totalS, pct, over }])),
         ratio: { ...ratioSeries(daily, { today }), ...ratioLines }, historyLoading,
       });
     } catch (err) { next(err); }

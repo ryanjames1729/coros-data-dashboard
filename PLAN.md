@@ -725,3 +725,46 @@ stride length and power as beyond the scope, which names effort pace only. It wa
 M10 and is described in the README.
 
 Acceptance checks 9, 10 and 11 need Ryan's own data and the Coros app beside the dashboard.
+
+## Third review, M12 to M14 (2026-12-31)
+
+One reviewer on opus with fresh context, given SCOPE.md and the diff of M12 to M14 only.
+
+**Fixed:**
+
+- **Time in zone week by week on the Status page.** The scope asks for it on Insights and on
+  the Status page; the Status page had only today's 7-day figure. Each week in the year
+  strip's readout and in the list of yellow and red weeks now gives its share of workout
+  time in zone 3 and above.
+- **Before the schema is re-run, Insights said time in zone was "still being worked out".**
+  Nothing can be worked out without the new columns. The card now says the database needs
+  updating instead.
+- **A test that proved nothing about plans.** It only read the names of the Coros tools. It
+  now adds, lists, changes and deletes a plan and checks that no request leaves the server.
+- **A redundant date check** in the plan rules, removed. It could not fail, but read as if
+  it could throw.
+
+**Checked and not a problem:**
+
+- Saving zone times writes `updated_at`; the `activities` table has had that column since
+  the first schema.
+- A missing `planned_workouts` table makes the database check say the schema needs running.
+  Only the Settings screen reads that answer, and it shows it as a prompt.
+- An impossible date in a plan (day 32, month 13) is refused with "The day is not a date",
+  not a server error; the tests cover both.
+
+**Left for Ryan to decide:**
+
+- **Acceptance check 12 can fail on a borderline run.** Insights places each run by its
+  whole-run averages; the workout page reads lap by lap. A run whose laps straddle a zone
+  edge can read "agree" on one and a zone apart on the other. Each run is also drawn at its
+  place inside its zone, so two lines in the same zone can sit visibly apart. Bringing
+  Insights onto the lap-by-lap reading is possible now that M13 stores every workout's
+  laps, but it is new work.
+- **Runs and rides can be planned by time as well as distance.** The scope says distance,
+  or time for sports without distance.
+- **Headline figures on the Cadence and Time in zone cards** (the latest trend value, the
+  four-week hard-zone share) are not asked for in the scope; they follow the other cards.
+- The cadence chart leaves out runs under 20 minutes, so check 13 needs runs longer than
+  that.
+

@@ -1,7 +1,7 @@
 // The over-reaching status: the card on Home, and the screen that replays the rules over the
 // stored year so the thresholds can be checked against how those weeks felt.
 
-import { api, el, formatDay, localToday, plural } from '../api.js';
+import { api, el, formatDay, formatDuration, localToday, plural } from '../api.js';
 import { chartGroup, ratioChart, dayTicks } from '../charts.js';
 
 const LEVELS = {
@@ -91,6 +91,14 @@ const weekSummary = week => {
   return parts.length > 0 ? parts.join(', ') : 'green all week';
 };
 const weekReasons = week => week.reasons.map(reason => `${reason.name} (${plural(reason.days, 'day')})`).join(' · ');
+// A week's time in the hard zones, where the sync has worked it out: "Zone 3 and above: 62% of 4h 40m".
+const weekZones = (history, week) => {
+  const zones = history.zoneWeeks && history.zoneWeeks[week.start];
+  if (!zones) return null;
+  return zones.pct === null
+    ? `Zone 3 and above: too little workout time to judge (${formatDuration(zones.totalS)})`
+    : `Zone 3 and above: ${zones.pct}% of ${formatDuration(zones.totalS)}`;
+};
 
 function yearCard(history) {
   const weeks = [...history.weeks].reverse();   // oldest on the left
@@ -110,11 +118,13 @@ function yearCard(history) {
     bars[index].classList.add('selected');
     const week = weeks[index];
     const reasons = weekReasons(week);
+    const zones = weekZones(history, week);
     readout.replaceChildren(
       levelMark(week.level, 'small'),
       el('span', {},
         el('strong', {}, `Week of ${shortDay(week.start)}: `),
-        `${weekSummary(week)}.${reasons ? ` ${reasons}` : ''}`));
+        `${weekSummary(week)}.${reasons ? ` ${reasons}` : ''}`,
+        zones && el('span', { className: 'muted' }, ` ${zones}.`)));
   };
   const point = event => {
     const box = strip.getBoundingClientRect();
@@ -143,7 +153,7 @@ function yearCard(history) {
     readout,
     el('p', { className: 'muted small' },
       'One bar per week, Monday to Sunday, taking the worst day of the week. Taller means worse. '
-      + 'Touch a bar to see that week.'
+      + 'Touch a bar to see that week, with its share of workout time in zone 3 and above.'
       + (history.historyLoading ? ' Older history is still loading.' : '')));
 }
 
@@ -186,6 +196,7 @@ function flaggedCard(history) {
           el('strong', {}, `Week of ${shortDay(week.start)}`),
           el('span', {}, weekSummary(week).replace(/^./, letter => letter.toUpperCase())),
           el('span', { className: 'muted' }, weekReasons(week)),
+          weekZones(history, week) && el('span', { className: 'muted' }, weekZones(history, week)),
           changedByZones(week) && el('span', { className: 'muted' },
             `${LEVELS[week.levelWithoutIntensity].word} without the hard-zone rule.`))))),
     history.intensityChanged > 0 && el('p', { className: 'muted small' },
