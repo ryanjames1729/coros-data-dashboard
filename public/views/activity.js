@@ -125,6 +125,10 @@ const LAP_EXTRAS = [
   { key: 'ground', name: 'Ground time', pick: 'Ground', unit: 'milliseconds', short: 'ms', read: lap => lap.groundMs, text: value => `ground ${Math.round(value)} ms` },
   { key: 'power', name: 'Power', unit: 'watts', short: 'W', read: lap => lap.powerW, text: value => `${Math.round(value)} W` },
 ];
+// A bike's cadence sensor counts pedal turns, not steps.
+const lapExtrasFor = sport => LAP_EXTRAS.map(extra => (extra.key === 'cadence' && sport === 'bike'
+  ? { ...extra, unit: 'pedal turns a minute', short: 'rpm', text: value => `${Math.round(value)} rpm` }
+  : extra));
 const sentFor = (laps, extra) => laps.filter(lap => extra.read(lap) !== null && extra.read(lap) !== undefined).length >= 2;
 
 // Laps of a run or ride, drawn to scale: each lap is as wide as it was long, pace (or speed)
@@ -143,7 +147,7 @@ function lapProfiles(page, measure) {
   const charts = [];
   const colourVar = `--sport-${activity.sport}`;
   const formatX = value => String(Math.round(value * 100) / 100);
-  const extras = LAP_EXTRAS.filter(extra => sentFor(laps, extra));
+  const extras = lapExtrasFor(activity.sport).filter(extra => sentFor(laps, extra));
   const xTitle = `Distance, ${distanceUnit}`;
 
   const speeds = laps.map(lap => measure.value(lap.speedMps));
@@ -211,10 +215,10 @@ function lapProfiles(page, measure) {
   return [readout, ...charts];
 }
 
-function lapTable(laps, measure) {
+function lapTable(laps, measure, sport) {
   const climbs = laps.some(lap => lap.elevGainM !== null);
   const efforts = measure.reverse && laps.some(lap => lap.effortSpeedMps);
-  const extras = LAP_EXTRAS.filter(extra => laps.some(lap => extra.read(lap)));
+  const extras = lapExtrasFor(sport).filter(extra => laps.some(lap => extra.read(lap)));
   const cell = (value, className = '') => el('td', { className }, value ?? '–');
   const bare = text => text?.replace(/ \D+$/, '');
   return el('div', { className: 'table-scroll' },
@@ -342,8 +346,8 @@ function lapsCard(page, measure) {
     el('p', { className: 'muted small' },
       `Distance in ${distanceUnit}, ${measure.column.toLowerCase()} in ${measure.unit}, climb in ${distanceUnit === 'mi' ? 'feet' : 'metres'}.`
       + (laps.some(lap => lap.effortSpeedMps) && measure.reverse ? ' Effort is Coros\u2019s effort pace.' : '')
-      + LAP_EXTRAS.filter(extra => laps.some(lap => extra.read(lap))).map(extra => ` ${extra.name} in ${extra.unit}.`).join('')),
-    lapTable(laps, measure));
+      + lapExtrasFor(page.activity.sport).filter(extra => laps.some(lap => extra.read(lap))).map(extra => ` ${extra.name} in ${extra.unit}.`).join('')),
+    lapTable(laps, measure, page.activity.sport));
 }
 
 // ── The analysis: hills, drift, form and recovery read together ─────────────
@@ -396,6 +400,7 @@ function driftRead(drift, measure) {
   let clause = 'heart rate held';
   if (drift.pct >= DRIFT_HELD_PCT) clause = `heart rate drifted ${size(drift.pct)}%`;
   else if (drift.pct <= -DRIFT_HELD_PCT) clause = 'each heartbeat took you further as it went on';
+  if (drift.power && drift.powerAgrees === false) clause = 'pace and power disagree on heart-rate drift';
 
   const half = (label, part) => pair(label, `${byEffort ? 'effort ' : ''}${measure.format(part.speedMps)} at ${part.avgHr} bpm`);
   const power = drift.power;
@@ -469,7 +474,7 @@ function recoveryRead(recovery, activity) {
     + `${recovery.dropTwo !== null ? `, ${recovery.dropTwo} bpm by the second` : ''}.`;
   const samples = recovery.samples;
   const stamp = index => `${Math.floor((index + 1) / 60)}:${String((index + 1) % 60).padStart(2, '0')}`;
-  const chart = samples.length >= 30 && lineChart({
+  const chart = samples.filter(value => value !== null).length >= 30 && lineChart({
     name: 'Heart rate', labels: samples.map((unused, index) => stamp(index)), values: samples,
     colourVar: `--sport-${activity.sport}`,
     formatTick: value => String(Math.round(value)),

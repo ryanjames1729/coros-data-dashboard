@@ -234,15 +234,14 @@ const ZONE_LEAN = {
   mixed: 'They do not lean one way, which points at the days themselves (heat, tiredness, stops) more than at the thresholds.',
 };
 
-// Where a value sits on a grid of equal zones: the zone, less one, plus how far through it.
-// The two open-ended zones are given the width of their neighbour, and a run beyond that is
-// held at the edge of the grid.
-function zonePlace(pct, bands) {
+// Where a run sits on a grid of equal zones: its zone, less one, plus how far through that
+// zone its percentage is. The zone is the one the server worked out (heart-rate zones start
+// on whole beats, which a percentage alone can miss by one), so the mark is always drawn in
+// the box the text names. The two open-ended zones are given the width of their neighbour.
+function zonePlace(zone, pct, bands) {
   const edges = [bands[0] - (bands[1] - bands[0]), ...bands, bands[4] + (bands[4] - bands[3])];
-  let zone = 0;
-  while (zone < 5 && pct >= edges[zone + 1]) zone += 1;
-  const through = (pct - edges[zone]) / (edges[zone + 1] - edges[zone]);
-  return Math.max(0.06, Math.min(5.94, zone + through));
+  const through = (pct - edges[zone - 1]) / (edges[zone] - edges[zone - 1]);
+  return zone - 1 + Math.max(0.08, Math.min(0.92, through));
 }
 
 function latelyText(name, recent) {
@@ -272,7 +271,9 @@ function zoneFitCard(data, weeksShown) {
 
   const count = kind => shown.filter(point => point.kind === kind).length;
   const chart = shown.length > 0 && zoneGrid({
-    points: shown.map(point => ({ x: zonePlace(point.pacePct, fit.bands.pace), y: zonePlace(point.hrPct, fit.bands.hr), kind: point.kind })),
+    points: shown.map(point => ({
+      x: zonePlace(point.paceZone, point.pacePct, fit.bands.pace), y: zonePlace(point.hrZone, point.hrPct, fit.bands.hr), kind: point.kind,
+    })),
     group: chartGroup(), readout, readoutLines: 3,
     xTitle: 'Pace zone (by effort pace)', yTitle: 'Heart-rate zone',
     aboveLabel: 'Heart rate higher', belowLabel: 'Pace higher',

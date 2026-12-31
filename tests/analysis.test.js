@@ -33,6 +33,18 @@ test('the recovery heart rate is read from the activity detail', () => {
   assert.equal(recovery.oneMinHr, 141);
   assert.equal(recovery.twoMinHr, 121);
   assert.deepEqual(recovery.samples, curve);
+
+  // A second the watch missed stays as a gap, and the one- and two-minute readings fall back
+  // to the right seconds when the line does not give them.
+  const gappy = [...curve];
+  gappy[10] = 0;
+  const bare = parseActivityDetail(detail([
+    'Recovery heart rate: stopped 2030-03-10 07:00:00 -05:00 (120 samples)',
+    `  Seconds 1–120 (bpm): ${gappy.join(' ')}`,
+  ])).recovery;
+  assert.equal(bare.samples.length, 120);
+  assert.equal(bare.samples[10], null);
+  assert.deepEqual([bare.startHr, bare.oneMinHr, bare.twoMinHr], [curve[0], curve[59], curve[119]]);
 });
 
 test('a workout without a recovery reading has none, and other text is refused', () => {
@@ -176,6 +188,8 @@ test('form needs cadence on every lap, and leaves out what was not sent', () => 
   assert.equal(noStride.driver, null);
   assert.equal(analyse(formed([300, 300, 300, 300], [176, 176, 176, null])).form, null);
   assert.equal(analyse(formed([300, 300], [176, 176])).form, null, 'too few laps to compare halves');
+  // A ride with a cadence sensor: pedal turns are not steps, so no form read.
+  assert.equal(analyse(formed([300, 300, 300, 300], [85, 85, 80, 80]), { onFoot: false }).form, null);
   // A few seconds at the end do not set the range.
   const tail = [...formed([300, 300, 300, 300], [176, 176, 176, 176]), lap(15, 150, 15, { distanceM: 50, cadence: 190, strideM: 1.3 })];
   assert.deepEqual(analyse(tail).form.cadenceRange, { low: 176, high: 176 });
@@ -188,7 +202,7 @@ test('recovery is how far heart rate fell after one and two minutes', () => {
   const { recovery } = analyse([], { recovery: stored });
   assert.equal(recovery.dropOne, 28);
   assert.equal(recovery.dropTwo, 39);
-  assert.deepEqual(recovery.samples, [160, 159, 158]);
+  assert.deepEqual(recovery.samples, [160, 159, null, 158], 'a missed reading stays as a gap, so the rest keep their seconds');
   assert.equal(analyse([], { recovery: { startHr: 160, oneMinHr: 132, twoMinHr: null, samples: [] } }).recovery.dropTwo, null);
   assert.equal(analyse([], { recovery: null }).recovery, null);
   assert.equal(analyse([]).recovery, null);

@@ -210,7 +210,8 @@ export function parseActivityDetail(text) {
   if (!line || !/\d/.test(line[1])) return { recovery: null };
 
   const list = body.match(/^\s*Seconds\s+1\D+\d+\s*\(bpm\):\s*([\d\s]+)$/im);
-  const samples = list ? list[1].trim().split(/\s+/).map(Number).filter(value => value > 0 && value < 260) : [];
+  // A reading the watch missed is kept as a gap, so the rest stay at their own seconds.
+  const samples = list ? list[1].trim().split(/\s+/).map(Number).map(value => (value > 0 && value < 260 ? value : null)) : [];
   const read = pattern => { const found = line[1].match(pattern); return found ? Number(found[1]) : null; };
   const startHr = read(/(\d+)\s*(?:→|->|to)\s*\d+\s*bpm/i) ?? samples[0] ?? null;
   const oneMinHr = read(/1\s*min\s+(\d+)\s*bpm/i) ?? samples[59] ?? null;

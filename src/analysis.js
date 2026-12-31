@@ -193,7 +193,8 @@ function recovery(stored) {
     twoMinHr: has(stored.twoMinHr) ? stored.twoMinHr : null,
     dropOne: stored.startHr - stored.oneMinHr,
     dropTwo: has(stored.twoMinHr) ? stored.startHr - stored.twoMinHr : null,
-    samples: Array.isArray(stored.samples) ? stored.samples.filter(has) : [],
+    // A missed reading stays as a gap, so every other one keeps its own second.
+    samples: Array.isArray(stored.samples) ? stored.samples.map(value => (has(value) ? value : null)) : [],
   };
 }
 
@@ -202,7 +203,7 @@ function recovery(stored) {
 // -> { hills, drift, form, recovery }
 //   drift is always an object: { pct, basis, first, second, power, powerAgrees } or
 //   { pct: null, reason }. power is the cross-check from watts per heartbeat, or null.
-export function analyse(laps, { recovery: stored = null } = {}) {
+export function analyse(laps, { recovery: stored = null, onFoot = true } = {}) {
   const hilly = hills(laps);
   const drift = heartRateDrift(laps, { basis: hilly ? 'effort' : 'actual' });
   if (drift.pct !== null) {
@@ -211,5 +212,6 @@ export function analyse(laps, { recovery: stored = null } = {}) {
     drift.powerAgrees = drift.power === null ? null
       : (steady(drift.pct) && steady(drift.power.pct)) || (!steady(drift.pct) && !steady(drift.power.pct) && Math.sign(drift.pct) === Math.sign(drift.power.pct));
   }
-  return { hills: hilly, drift, form: form(laps, drift), recovery: recovery(stored) };
+  // Form is about steps. A bike's cadence sensor counts pedal turns, which say nothing of it.
+  return { hills: hilly, drift, form: onFoot ? form(laps, drift) : null, recovery: recovery(stored) };
 }

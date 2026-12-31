@@ -530,3 +530,36 @@ Each has a default the build will follow unless Ryan says otherwise.
    opened.
 6. **Zone bands** (M11) are the ones the Coros app shows by default. If Ryan edits them in
    Coros, the dashboard will not follow until the setting in LATER.md is built.
+
+## Second review, M10 and M11 (2026-12-31)
+
+One reviewer with fresh context read SCOPE.md and the diff of M10 and M11 only. It found no
+real data or secrets in the diff and nothing that writes to Coros. It raised seven points.
+
+Fixed:
+
+1. **A run could be drawn in one zone and described as another** on the Insights zone grid.
+   Heart-rate zones start on whole beats, and the grid placed runs by percentage alone, which
+   can differ by one zone right at an edge. The mark is now always drawn in the box the text
+   names.
+2. **A ride recorded with a cadence sensor would have got a Form read and "steps a minute".**
+   Form is now read only for sports on foot, and a ride's lap cadence is labelled as pedal
+   turns (rpm).
+3. **A second the watch missed in the recovery curve shifted every later reading** one second
+   early. Missed readings are now kept as gaps.
+4. **The opening line could say "heart rate held" while the read below called it unclear,**
+   when pace and power disagreed. The opening line now says they disagree.
+
+Checked and not a problem:
+
+5. Recovery readings reach the workout page in the real database (the workout is read whole).
+6. The threshold columns the zones need have been in the database since M3, and the sync has
+   been writing them since then.
+7. Bar widths set from script are allowed by the content security policy; the browser runs
+   log no violations.
+
+Left as built, for Ryan to decide: the reviewer counted comparing similar runs by cadence,
+stride length and power as beyond the scope, which names effort pace only. It was built in
+M10 and is described in the README.
+
+Acceptance checks 9, 10 and 11 need Ryan's own data and the Coros app beside the dashboard.

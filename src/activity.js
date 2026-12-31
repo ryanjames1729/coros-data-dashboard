@@ -265,7 +265,8 @@ export function buildActivity(row, { lapData = null, rows = [], summaries = new 
   const climbs = lapData && sportGroup(row.sport_type) === 'climb' ? readClimbs(lapData) : null;
   // Laps of a climb or a strength session are not stretches of a route, so only the recovery
   // reading is read for those.
-  const analysis = analyse(lapData && !climbs ? laps : [], { recovery: row.recovery });
+  const onFoot = ['run', 'trail'].includes(sportGroup(row.sport_type));
+  const analysis = analyse(lapData && !climbs ? laps : [], { recovery: row.recovery, onFoot });
   // Zones are for runs: a hike's effort pace sits below every running zone.
   const runs = sportGroup(row.sport_type) === 'run' || row.sport_type === TRAIL_RUN;
   analysis.zones = runs && lapData ? zoneRead(laps, thresholds) : null;
