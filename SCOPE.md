@@ -69,9 +69,9 @@ Each read appears only when Coros sends its numbers. Rides get drift and recover
 cadence would appear on rides if a sensor ever records them. It costs one more read-only
 request per workout (the recovery curve), asked once and kept.
 
-**Proposed at Ryan's request (2026-12-31), awaiting approval:** training zones through the
-whole app, a cadence trend, and planning ahead on the calendar. Three milestones (M12 to M14)
-to be written into [PLAN.md](PLAN.md) once this is approved. Zones stay numbered Z1 to Z6,
+**Added after approval, at Ryan's request (2026-12-31):** training zones through the
+whole app, a cadence trend, and planning ahead on the calendar, built as milestones M12 to
+M14 in [PLAN.md](PLAN.md). Zones stay numbered Z1 to Z6,
 as Coros numbers them.
 
 - **Insights, pace against heart rate as lines.** The six-by-six grid of boxes is replaced

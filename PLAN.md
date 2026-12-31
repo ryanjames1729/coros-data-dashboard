@@ -2,8 +2,9 @@
 
 Status: **approved by Ryan** on 2026-12-30. Scope is in [SCOPE.md](SCOPE.md).
 
-Eight milestones, a ninth added at Ryan's request after M8, and two more (M10, M11) after the
-review for the fuller run and ride analysis. Each one ends with something Ryan can check
+Eight milestones, a ninth added at Ryan's request after M8, two more (M10, M11) after the
+review for the fuller run and ride analysis, and three more (M12 to M14) for zones through
+the app, a cadence trend and planned workouts. Each one ends with something Ryan can check
 himself, and the build stops after each for his go-ahead.
 
 - [x] M1 Skeleton, password, deployed (live on Render)
@@ -17,6 +18,9 @@ himself, and the build stops after each for his go-ahead.
 - [x] M9 Chart upgrade (asked for by Ryan on 2026-12-31), then the Phase 4 review
 - [x] M10 Run and ride analysis on the workout page (approved 2026-12-31; built and tested with made-up data and checked privately against Ryan's two run files; Ryan to run acceptance check 9)
 - [x] M11 Zones, and comparisons across runs (approved 2026-12-31; built and tested with made-up data and checked privately against Ryan's two run files and two zone screenshots; Ryan to run acceptance checks 10 and 11)
+- [ ] M12 Insights: pace against heart rate as lines, and a cadence trend (scope approved 2026-12-31)
+- [ ] M13 Time in zone for every workout, and zone intensity in the status
+- [ ] M14 Planned workouts on the calendar
 
 ## How it fits together
 
@@ -472,6 +476,114 @@ that reads them together, the way heart-rate drift does.
 - **Then a second review:** one reviewer on opus with fresh context, given SCOPE.md and the
   diff of M10 and M11 only.
 
+### M12 Insights: pace against heart rate as lines, and a cadence trend
+
+- **Size:** S
+- **Files (about 10):** `src/insights.js`, `src/zones.js`, `server.js`,
+  `public/views/insights.js`, `public/charts.js`, `public/views/settings.js`,
+  `public/app.css`, `tests/insights.test.js`, `tests/zones.test.js`, `README.md`
+- **Covers:**
+  - **Pace against heart rate as a line graph.** Time runs across; the six zones run up,
+    each the same height, with a hairline at every zone edge. Two lines on that one scale:
+    each run's pace zone (by effort pace) and its heart-rate zone (by average heart rate),
+    with a mark for every run. Where the lines sit apart, the two disagreed. A chooser
+    switches between road runs and trail runs, so there are never more than two lines. The
+    count of the last 10 runs and which way they lean stays above it, and the table stays
+    below. The six-by-six grid and its chart code are removed.
+  - **Cadence trend.** One mark per run of 20 minutes or more at its average steps a
+    minute, the middle of each six weeks drawn through them, and the figure now against
+    twelve weeks earlier, as on the efficiency chart. Road runs and trail runs are marked
+    apart and the line is drawn from road runs, because trails lower cadence. The readout
+    gives the run's pace beside its cadence, since cadence rises with pace.
+  - **A cadence target.** Set in Settings (blank for none), kept with the weekly target, and
+    drawn on the chart as a dashed line with its name and number.
+  - No new Coros requests: cadence is already in each run's stored summary.
+- **Verified by:** tests for the cadence trend and the points behind the zone lines, on
+  made-up runs. A browser run at phone width in light and dark, at 320 pixels and at desktop
+  width: no sideways scrolling, no console errors, the chooser and the touch readouts work,
+  the target line appears and goes when the setting is cleared. Then Ryan runs acceptance
+  checks 12 and 13.
+- **Routing:** sonnet, medium effort, main thread
+
+### M13 Time in zone for every workout, and zone intensity in the status
+
+- **Size:** M
+- **Files (about 16):** `src/zones.js`, `src/sync.js`, `src/activity.js`, `src/db.js`,
+  `supabase/schema.sql`, `src/status.js`, `config/thresholds.js`, `src/alerts.js`,
+  `src/insights.js`, `server.js`, `public/views/insights.js`, `public/views/status.js`,
+  `public/views/home.js`, `tests/zones.test.js`, `tests/sync.test.js`,
+  `tests/status.test.js`, `tests/alerts.test.js`, `README.md`
+- **Covers:**
+  - **Time in each heart-rate zone, per workout.** Each lap's time goes to the zone of its
+    average heart rate, using the threshold heart rate Coros held that day. A workout with
+    no usable laps (one long lap, or none) goes whole to the zone of its average heart
+    rate. The six totals are stored on the workout, so nothing has to re-read laps to draw
+    a week. A workout without heart rate is not counted.
+  - **The sync fetches laps itself.** Up to 5 workouts a run, newest first, back through the
+    stored twelve months, each asked once (three tries if Coros cannot answer). It runs
+    after summaries and recovery readings and inside the existing budget of 40 requests a
+    run. A workout page that is opened first still fetches its own, as today. Two new
+    columns on `activities`, so `supabase/schema.sql` is run once more; until then nothing
+    is fetched and the app works as before.
+  - **Intensity on Insights.** Week by week, the share of training time in Z3 and above as
+    a line, with the limit drawn as a dashed line, and a table giving the time in every
+    zone for each week. It follows the 3, 6 or 12 months chooser.
+  - **A new status reason: too much time in the hard zones.** Flagged when Z3 and above
+    hold more than half of the last 7 days' workout time with heart rate, and at least 90
+    minutes were counted. It makes the day yellow by itself, and red when the load ratio is
+    yellow too, the same weight HRV, resting heart rate and sleep have. Both numbers live
+    in `config/thresholds.js`. The reason is spelled out on Home, on the Status page with
+    the 7-day figure, and in the alert email.
+  - **The 12-month replay includes the new reason,** marking the weeks it would have
+    changed, so the rule can be judged against weeks Ryan remembers before he relies on it.
+    The replay fills in as the sync works back through the year's laps.
+- **Verified by:** tests for time in zone (laps, the one-lap fallback, no heart rate, a
+  threshold that changes mid-year), for the sync's lap fetch (budget, order, failures, a
+  database without the new columns), for the status rule at and around its limits, and for
+  the email text. A browser run as in M12. Time in zone checked privately on Ryan's two run
+  files. Then Ryan runs acceptance check 14 and looks at the replay.
+- **Routing:** sonnet, medium effort, main thread. If the replay marks many more weeks than
+  Ryan expects, tuning the rule is a judgement call: opus for that step.
+
+### M14 Planned workouts on the calendar
+
+- **Size:** M
+- **Files (about 13):** `src/plans.js` (new), `tests/plans.test.js` (new),
+  `supabase/schema.sql`, `src/db.js`, `server.js`, `public/views/calendar.js`,
+  `public/views/home.js`, `public/api.js`, `public/app.css`, `tests/db.test.js`,
+  `tests/auth.test.js`, `README.md`, `LATER.md`
+- **Covers:**
+  - **A plan is a day, a sport, a size and a zone.** Sport is one of the dashboard's five
+    groups (running, trail and hiking, cycling, climbing, strength and other). Size is a
+    distance, entered in miles or kilometres to suit the device, or a time for sports
+    without distance. Zone is Z1 to Z6, or none for climbing and strength. Up to three
+    plans a day.
+  - **Planning from the calendar.** Tap a day today or ahead, then **Plan a workout**. A
+    short form made for one thumb. A planned day shows an outlined mark in the sport's
+    colour on the month view, where a recorded day is filled. Tapping a plan opens it to
+    change or delete.
+  - **Home** shows today's plan and the next one after it.
+  - **After the day:** each plan is set against what Coros recorded that day.
+    - **Done:** a workout of the same sport group, within 15% of the planned distance or
+      time, whose busiest heart-rate zone (from M13) is the planned zone.
+    - **Changed:** a workout was recorded but the sport, the size or the zone differs. It
+      says which, with both values ("planned Z2, mostly Z3").
+    - **Missed:** nothing was recorded that day.
+    - A plan with no zone is judged on sport and size only. Today's plan waits until a
+      workout arrives or the day ends.
+  - **Stored in the dashboard's own database** (a new `planned_workouts` table, so
+    `supabase/schema.sql` is run once more). Four new addresses to list, add, change and
+    delete plans, each behind the password and with every field checked. Nothing is sent
+    to Coros; the read-only tool list is untouched.
+- **Verified by:** tests for the checks on each field, for done, changed and missed
+  (including two plans in a day and a plan with no zone), and for the new addresses
+  refusing a request without a session. A browser run at phone width that adds, changes
+  and deletes a plan, in light and dark, at 320 pixels and at desktop width. Then Ryan runs
+  acceptance check 15.
+- **Routing:** sonnet, medium effort, main thread
+- **Then a third review:** one reviewer on opus with fresh context, given SCOPE.md and the
+  diff of M12 to M14 only.
+
 ## Phase 4 review (2026-12-31)
 
 One reviewer with fresh context read SCOPE.md and the whole build as a single diff. It found
@@ -530,6 +642,18 @@ Each has a default the build will follow unless Ryan says otherwise.
    opened.
 6. **Zone bands** (M11) are the ones the Coros app shows by default. If Ryan edits them in
    Coros, the dashboard will not follow until the setting in LATER.md is built.
+
+7. **What counts toward the hard-zone share** (M13). Every recorded workout with heart rate,
+   recovery sessions included, because easy time is what balances hard time. Zones come from
+   the one threshold heart rate Coros sends, which is a running figure, so rides and climbs
+   land low. If that hides hard rides, the fix later is a threshold per sport.
+8. **The starting rule** (M13): more than half of the last 7 days in Z3 and above, with at
+   least 90 minutes counted. To be checked against the replay before Ryan relies on it.
+9. **"Done" needs the busiest zone to equal the planned zone** (M14), not merely to be next
+   to it. Lap-by-lap zones are coarse, so an easy run with a hilly middle may read as
+   changed. If that happens often, loosen it to "the planned zone or the one beside it".
+10. **Plans use the dashboard's sport groups** (M14), not Coros's forty-odd sport names, so
+    "running" matches a road, track or treadmill run.
 
 ## Second review, M10 and M11 (2026-12-31)
 
