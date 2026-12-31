@@ -28,6 +28,16 @@ Ideas that came up during the build and are not in [SCOPE.md](SCOPE.md). None of
   Time in zone from the raw workout file would be finer.
 - **Power and cadence on rides.** Coros has the columns; they are empty without a sensor.
 
+- **Sending planned workouts to the watch.** Plans made in the calendar stay in the dashboard.
+  Coros can take structured workouts, but the dashboard only ever reads from Coros.
+- **Suggested training plans.** The calendar records what Ryan plans; it does not propose
+  workouts or build a schedule.
+- **Repeating plans and templates,** such as "easy run every Tuesday".
+- **A warning when the plan itself is too hard,** from the planned zones of the week ahead,
+  before any of it is run.
+- **Cadence at a like-for-like pace.** Cadence rises with speed, so the trend would be fairer
+  compared at the same effort pace.
+
 ## A notice when one sport jumps
 
 The first over-reaching rules flagged a sport whose weekly time was well above its own

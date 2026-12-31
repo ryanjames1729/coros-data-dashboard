@@ -69,6 +69,38 @@ Each read appears only when Coros sends its numbers. Rides get drift and recover
 cadence would appear on rides if a sensor ever records them. It costs one more read-only
 request per workout (the recovery curve), asked once and kept.
 
+**Proposed at Ryan's request (2026-12-31), awaiting approval:** training zones through the
+whole app, a cadence trend, and planning ahead on the calendar. Three milestones (M12 to M14)
+to be written into [PLAN.md](PLAN.md) once this is approved. Zones stay numbered Z1 to Z6,
+as Coros numbers them.
+
+- **Insights, pace against heart rate as lines.** The six-by-six grid of boxes is replaced
+  by a line graph over time: each run's pace zone and its heart-rate zone on one zone
+  scale, so a gap between the two lines is a run where they disagreed. Road and trail runs
+  stay apart. The sentence on which way recent runs lean stays.
+- **Insights, cadence trend.** Average steps a minute for each run over time, with the same
+  six-week middle line as the other Insights charts, and a target line Ryan can set. Road
+  runs and trail runs are marked apart, because trails lower cadence. Coros already sends
+  the figure; no new requests.
+- **Time in zone for every recorded workout.** How long each workout spent in each
+  heart-rate zone, worked out lap by lap, shown week by week on Insights and on the Status
+  page. Coros sends no time in zone, so the hourly sync fetches the laps of each new
+  workout itself (today they are fetched only when a workout is opened): one more read-only
+  request per workout, and the last twelve months filled in a few at a time.
+- **Zone intensity counts toward the over-reaching status** (extends must-have 4). A new
+  reason, "too much of your training is in the hard zones", when Z3 and above take up most
+  of recent training time. It can turn the status yellow by itself and, like HRV and sleep,
+  turn a yellow load ratio red; a change for the worse sends the email as today. The
+  starting rule is "more than half of the last 7 days' training time, with at least 90
+  minutes counted", and the status replay shows what it would have said over the stored
+  year before Ryan relies on it.
+- **Planned workouts on the calendar** (extends must-have 2). Pick a date ahead and plan a
+  workout: sport, distance (or time, for sports without distance) and the zone it is meant
+  to be in, Z1 to Z6. Plans can be changed and deleted. They show on the month view, in the
+  day's list and on Home. Once the day has passed, the plan is set against what Coros
+  recorded: done, changed (different sport, distance or zone) or missed. Plans are kept in
+  the dashboard's own database and are never sent to Coros or the watch.
+
 **Also built beyond the six must-haves.** The Phase 4 review listed these as outside the
 scope as written. Each was in the plan Ryan approved or was asked for during the build:
 
@@ -88,6 +120,10 @@ scope as written. Each was in the plan Ryan approved or was asked for during the
 - Phone push notifications, an installable app, Google Chat alerts.
 - More than one user, or other sources such as Strava or Garmin.
 - Personal records, race predictions, gear tracking, weight tracking.
+
+Not in the 2026-12-31 addition (see [LATER.md](LATER.md)): sending planned workouts to the
+watch, suggested or generated training plans, repeating plans and templates, a warning when
+the plan itself is too hard, and cadence compared at a like-for-like pace.
 
 ## Constraints
 
@@ -130,6 +166,22 @@ Ryan can run each of these himself on the deployed app.
     running efficiency chart, and the pace-against-heart-rate chart shows on which runs the
     two disagreed.
 
+12. On Insights, pace against heart rate is a line graph: two lines, pace zone and heart-rate
+    zone, run by run. A run where the two lines sit apart is one whose workout page says the
+    zones disagreed.
+13. On Insights, the cadence chart shows the average steps a minute of each run, matching the
+    Coros app for three runs picked at random, with a trend line and the target line set in
+    Settings.
+14. Open three recent workouts in the Coros app and compare their time in heart-rate zones
+    with the dashboard's: the same zone holds the most time on each. The Status page shows
+    the share of the last 7 days spent in Z3 and above, and names it as a reason when it is
+    over the limit. The 12-month replay shows which past weeks the new reason would have
+    changed.
+15. In the Calendar, plan a run for a day next week with a distance and a zone. It shows on
+    that day and on Home. Change it, then delete it. Plan another for today, do the workout,
+    sync: the day shows the plan as done, or as changed with what differed. A planned day
+    with no workout shows as missed the next day.
+
 ## Open risks
 
 - **The Coros connection is built for AI assistants, not for apps like this.** COROS says it
@@ -154,9 +206,34 @@ Ryan can run each of these himself on the deployed app.
   The first build milestone is a small connection test that records real responses before
   anything is built on top of them.
 
+- **Time in zone is lap by lap, so it will not match the Coros app to the minute.** A lap
+  that crosses two zones counts whole in one. Workouts with few, long laps (a ride recorded
+  as one lap) are the coarsest. The acceptance check is that the busiest zone matches, not
+  the minutes.
+- **Heart-rate zones come from the running threshold.** Coros sends one threshold heart
+  rate. Heart rate runs lower on the bike and much lower climbing, so those workouts will
+  mostly land in Z1 and Z2 whatever the effort. The zone rule therefore says most about
+  running.
+- **The zone rule is a starting value.** "More than half of the last 7 days in Z3 and above"
+  is a rule of thumb from the usual advice to keep most training easy. The first status
+  rules marked most of Ryan's year red and had to be tuned against weeks he remembered; this
+  one is replayed over the year first for the same reason.
+- **Fetching laps for every workout adds Coros requests:** one per new workout, and about
+  260 for the stored year, spread over a few days of hourly syncs inside the existing call
+  budget.
+- **Planned workouts are the first thing the dashboard lets Ryan write.** They go to the
+  dashboard's own database behind the password, never to Coros. The read-only rule toward
+  Coros is unchanged.
+- **Cadence rises with pace.** A faster run shows a higher cadence without any change in
+  form, so single runs mislead; the six-week line is the thing to read.
+
 ## Size
 
 **M: several sessions, at the upper end.** There are six separate pieces (sign-in and sync,
 storage, calendar, deep-dives, recovery trends, alert rules and email) and a deployment,
 likely 25 to 30 files. None is hard on
 its own, but the Coros connection is new and unproven, so it gets its own milestone first.
+
+**The 2026-12-31 addition is M again:** three milestones, about 25 files touched. The cadence
+chart and the line graph are small. Time in zone with the status rule, and planned workouts
+with their own storage and matching, are each a milestone of their own.
