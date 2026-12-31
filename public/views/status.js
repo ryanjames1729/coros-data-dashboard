@@ -38,7 +38,7 @@ export function statusCard(status) {
         el('strong', {}, `${check.name}: ${STATE_WORD[check.state]}`),
         el('span', { className: 'muted' }, withoutName(check)))))),
     counted < status.checks.length && el('p', { className: 'muted small' },
-      'A check with no data never raises the status.'));
+      'A check has no data when the watch was not worn overnight, or in the first weeks of history. It never raises the status.'));
 
   return el('section', { className: 'card stack' },
     el('h2', {}, 'Training status'),
@@ -48,6 +48,8 @@ export function statusCard(status) {
     status.reasons.length > 0 && el('ul', { className: 'reasons' },
       status.reasons.map(reason => el('li', {}, levelMark(reason.state, 'small'), el('span', {}, reason.text)))),
     status.because && el('p', {}, status.because),
+    counted < status.checks.length && el('p', { className: 'muted small' },
+      `${status.checks.length - counted} of ${status.checks.length} checks have no data today, so they are not part of this.`),
     checks,
     el('a', { className: 'more-link', href: '#/status' }, 'How the last 12 months look ›'));
 }

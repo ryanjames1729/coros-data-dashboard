@@ -4,11 +4,9 @@ A private, phone-first dashboard built on my own Coros data: a consistency calen
 deep-dives, recovery trends, and a warning when training load is building toward an overuse
 injury.
 
-It is being built in milestones. [SCOPE.md](SCOPE.md) says what v1 includes and
-[PLAN.md](PLAN.md) tracks progress. So far the app has password sign-in, the four tabs, a
-Settings screen that shows what is set up, the Coros sign-in with a connection check, the
-hourly sync that copies twelve months of Coros data into Supabase, the Home and Calendar
-screens, workout pages, recovery trends, and the over-reaching status with its alert email.
+[SCOPE.md](SCOPE.md) says what v1 includes, [PLAN.md](PLAN.md) records how each part was built
+and where it differs from the plan, and [LATER.md](LATER.md) holds ideas that were left out
+on purpose.
 
 > This repository is public. Training data, tokens and passwords never go in it. They live in
 > Supabase and in Render's environment settings.
@@ -87,7 +85,8 @@ What the connection can and cannot do:
 - **Encrypted at rest.** The Coros tokens are stored in Supabase encrypted with `TOKEN_KEY`.
   Changing `TOKEN_KEY` makes the stored sign-in unreadable, so you would connect again.
 - **Long-lived.** The app renews the sign-in by itself. If Coros ever stops accepting it,
-  Settings asks you to connect again.
+  Home shows **Coros needs reconnecting** with a **Reconnect Coros** button, and the hourly
+  job fails so that GitHub emails you. Everything already stored is kept.
 - **Disconnect** revokes the sign-in at Coros and deletes the stored tokens. Synced data stays.
 
 The app finds your regional Coros server by itself (for US accounts, `mcpus.coros.com`). If
@@ -129,7 +128,16 @@ How the sync behaves:
 - **Old responses.** Every Coros response is kept as received for two weeks so it can be read
   again after a format change. Responses from the one-off history load are kept for good.
 
+### 6. Alert emails
+
+Add the three mail secrets on GitHub and send a test email. The steps are under
+[Alert emails](#alert-emails) below.
+
 ## Home and calendar
+
+Home shows a card at the top when something needs doing before the numbers can be trusted:
+Coros needs reconnecting, the last sync did not finish, or no sync has completed for 12 hours.
+
 
 - **Home** shows this week against the weekly target, the day streak, weeks on target, the
   latest workout, and the last four weeks by sport.
@@ -276,6 +284,39 @@ The logic is in [`src/activity.js`](src/activity.js); the charts use
 
 **Which version is running?** On Render, the foot of the Settings screen shows the first seven
 characters of the deployed commit, to compare with the latest commit on GitHub.
+
+## Looking after it
+
+- **Nothing to do day to day.** The hourly job keeps the data current. It also keeps the free
+  Supabase project from being paused for inactivity.
+- **GitHub emails you when the hourly job fails.** The job's log says which step failed. It
+  never contains training data.
+- **GitHub pauses scheduled jobs after 60 days without a commit** to the repository, and
+  emails you first. **Actions → Hourly Coros sync → Enable workflow** turns it back on.
+- **To change a threshold**, edit [`config/thresholds.js`](config/thresholds.js) and deploy.
+  The year view on the status screen then shows the effect on past weeks.
+- **To change the password**, change `DASHBOARD_PASSWORD` on Render. Every device is signed
+  out.
+- **Updates.** `npm audit` and `npm outdated` show whether a dependency needs attention. The
+  tests run on every push.
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| The page takes up to a minute to open | Normal on Render's free plan: the service sleeps when idle and wakes on the first visit. |
+| Home: **Coros needs reconnecting** | Tap **Reconnect Coros** and sign in. Stored data is kept, and the next sync fills the gap. |
+| Home: **The last sync did not finish** | It is tried again every hour. If it keeps failing, **Settings → Sync** shows the reason. "Coros could not be reached" for a day or more usually means Coros is having trouble or has changed something. |
+| Home: **No recent sync** | The hourly job is not running. Check **Actions** on GitHub: the workflow may be paused, or `CRON_SECRET` may differ between Render and GitHub. **Sync now** in Settings works in the meantime. |
+| Hourly job: "The dashboard rejected the secret" | `CRON_SECRET` must be the same value on Render and in the repository's Actions secrets. |
+| Hourly job fails at the email step | See [Alert emails](#alert-emails): the log names the step and the mail server's reply code. |
+| Settings: Database has a red or amber dot | The line beside it says what is wrong. If it mentions missing tables, run [`supabase/schema.sql`](supabase/schema.sql) again in Supabase's SQL editor; running it twice is safe. A project paused by Supabase has to be restored from the Supabase dashboard. |
+| A workout page says laps cannot be stored | Run [`supabase/schema.sql`](supabase/schema.sql) again. |
+| **Settings → Sync** lists something as skipped | Coros sent a week or value in a form the app could not read. The rest still loads. If it stays there, the reader in [`src/coros/parsers.js`](src/coros/parsers.js) needs updating for Coros's new format. |
+| A workout in Coros is missing here | Tap **Sync now**. A workout appears once the watch has synced with the Coros app. |
+| The status is yellow or red more often than it should be | Open **How the last 12 months look** from the status card, see which check is behind it, and change that number in [`config/thresholds.js`](config/thresholds.js). |
+| Coros stopped working after changing `TOKEN_KEY` | The stored sign-in can no longer be read. Connect Coros again. |
+| Settings shows an old **Version** | Render has not deployed the latest commit. Use **Manual Deploy** on Render. |
 
 ## Running it locally
 

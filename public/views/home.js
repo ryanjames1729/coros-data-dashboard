@@ -8,6 +8,36 @@ import { statusCard } from './status.js';
 
 const swatch = sport => el('span', { className: `swatch sport-${sport}`, ariaHidden: 'true' });
 
+const STALE_AFTER_MS = 12 * 3_600_000;   // the hourly job should have run many times by then
+
+// One card when something needs doing before the numbers can be trusted, most urgent first.
+function upkeepCard(upkeep) {
+  if (!upkeep) return null;
+  const { coros, sync } = upkeep;
+  const last = sync.lastOkAt ? ` The last complete sync was ${formatDate(sync.lastOkAt)}.` : '';
+  const settings = el('a', { className: 'button', href: '#/settings' }, 'Open Settings');
+  const card = (title, text, action) => el('section', { className: 'card stack attention', role: 'status' },
+    el('h2', {}, el('span', { className: 'attention-mark', ariaHidden: 'true' }, '!'), title),
+    el('p', {}, text),
+    action);
+
+  if (coros.state === 'disconnected' && coros.lapsed) {
+    return card('Coros needs reconnecting',
+      `The Coros sign-in has lapsed, so new workouts are not arriving. Everything already stored is kept.${last}`,
+      el('a', { className: 'button primary', href: '/auth/coros/start' }, 'Reconnect Coros'));
+  }
+  if (coros.state !== 'connected') {
+    return card('Coros is not connected', `New workouts are not arriving.${last}`, settings);
+  }
+  if (sync.failed) {
+    return card('The last sync did not finish', `${sync.message || 'It stopped early.'}${last} It is tried again every hour.`, settings);
+  }
+  if (sync.lastOkAt && Date.now() - Date.parse(sync.lastOkAt) > STALE_AFTER_MS) {
+    return card('No recent sync', `The hourly sync has not run for a while.${last} Sync now from Settings, and check the hourly job on GitHub.`, settings);
+  }
+  return null;
+}
+
 function weekCard(week, target) {
   const letters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   const pips = el('ol', { className: 'week-pips' }, week.days.map((day, index) => {
@@ -97,15 +127,17 @@ export async function home() {
   ]);
 
   if (!data.hasData) {
-    return [el('section', { className: 'card stack' },
+    const urgent = data.upkeep && (data.upkeep.coros.lapsed || data.upkeep.sync.failed);
+    return [urgent && upkeepCard(data.upkeep), el('section', { className: 'card stack' },
       el('h2', {}, 'No activities yet'),
       el('p', { className: 'muted' }, data.lastOkAt
         ? 'The sync has run but found no activities in the last 12 months.'
         : 'Connect Coros and run the first sync to fill this screen.'),
-      el('a', { className: 'button primary', href: '#/settings' }, 'Open Settings'))];
+      el('a', { className: 'button primary', href: '#/settings' }, 'Open Settings'))].filter(Boolean);
   }
 
   return [
+    upkeepCard(data.upkeep),
     status && status.hasData && statusCard(status),
     weekCard(data.week, data.target),
     streakTiles(data),

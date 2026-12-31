@@ -513,3 +513,26 @@ th:first-child { text-align: left; }
 .rules dt { font-weight: 650; margin-top: 8px; }
 .rules dt:first-child { margin-top: 0; }
 .rules dd { margin: 0; font-size: 0.92rem; }
+
+/* Something needs doing: a lapsed Coros sign-in or a sync that did not finish. */
+
+.card.attention { border-color: var(--warn); border-width: 2px; }
+.attention h2 { display: flex; align-items: center; gap: 10px; }
+.attention-mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--warn);
+  color: var(--surface);
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+
+/* Narrow phones: a grid child may not push its card wider than the screen. */
+
+.view > *, .stack > * { min-width: 0; }
+.strip-wrap, .week-strip { min-width: 0; }
+.strip-months { min-width: 0; overflow: hidden; }

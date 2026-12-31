@@ -51,7 +51,7 @@ function corosCard(coros, lastCheck, rerender) {
       el('p', { className: 'muted' },
         'You sign in on Coros\'s own page. This app can then read your training data. '
         + 'It never changes anything in your Coros account.'),
-      el('a', { className: 'button primary', href: '/auth/coros/start' }, 'Connect Coros'));
+      el('a', { className: 'button primary', href: '/auth/coros/start' }, coros.lapsed ? 'Reconnect Coros' : 'Connect Coros'));
     return card;
   }
 

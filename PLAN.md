@@ -12,7 +12,7 @@ after each for his go-ahead.
 - [x] M5 Activity deep-dives (built and tested with made-up data; Ryan to check two real workouts against the Coros app)
 - [x] M6 Recovery trends (built and tested with made-up data; Ryan to check against the Coros app)
 - [x] M7 Over-reaching status and email
-- [ ] M8 Hardening and handover, then the Phase 4 review
+- [x] M8 Hardening and handover, then the Phase 4 review
 
 ## How it fits together
 
@@ -300,6 +300,20 @@ current every hour.
 - **Verified by:** Ryan runs all eight acceptance checks. A browser run at phone and desktop
   widths. A test with an expired token showing the reconnect prompt.
 - **Routing:** sonnet, medium effort, main thread
+- **As built (2026-12-31):** 9 files edited, against about 6 planned. No new files.
+  - Home shows one card when something needs doing: **Coros needs reconnecting** (with a
+    **Reconnect Coros** button), the last sync did not finish, or no sync for 12 hours. The
+    last of these was not in the plan; it covers the hourly job stopping without an error.
+  - `src/coros/client.js` needed no change: a lapsed sign-in was already detected there. The
+    change is in `src/coros/oauth.js`, which now tells a lapsed sign-in from one that was
+    never made or was disconnected on purpose.
+  - The status card says how many checks have no data today.
+  - Narrow phones: three screens scrolled sideways at 375 pixels wide and under. Fixed, and
+    checked at 320, 360, 375 and 390 pixels and at desktop width.
+  - Screens were checked with an account holding one week of data in two sports.
+  - The README has **Looking after it** and **Troubleshooting** sections.
+  - Still open: `main` as the default branch (needs Ryan's go-ahead), and Ryan's run of the
+    eight acceptance checks.
 - **Then Phase 4:** one reviewer on opus with fresh context, given SCOPE.md and the diff only.
 
 ## Open decisions

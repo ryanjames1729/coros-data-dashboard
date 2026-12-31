@@ -342,7 +342,9 @@ export function createCorosAuth({
         server: new URL(row.mcp_url).host,
       };
     }
-    return { state: 'disconnected', message: row?.last_error || 'Not connected yet.' };
+    // "lapsed": it was connected and Coros stopped accepting the sign-in, as opposed to never
+    // connected or disconnected on purpose (which clears connected_at).
+    return { state: 'disconnected', message: row?.last_error || 'Not connected yet.', lapsed: Boolean(row?.connected_at) };
   }
 
   return { configured, redirectUri, begin, finish, getAccessToken, forceRefresh, getMcpUrl, disconnect, status };

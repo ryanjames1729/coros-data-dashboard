@@ -297,11 +297,11 @@ function similarCard({ activity, similar }, measure) {
   return el('section', { className: 'card stack' },
     el('h2', {}, 'Similar workouts'),
     el('p', { className: 'muted small' }, `${intro} "Usual" is the average of the ${similar.items.length === 1 ? 'one' : similar.items.length} listed.`),
-    lines.length > 0 && el('table', { className: 'compare' },
+    lines.length > 0 && el('div', { className: 'table-scroll' }, el('table', { className: 'compare' },
       el('thead', {}, el('tr', {},
         el('td', {}), el('th', { scope: 'col' }, 'This one'), el('th', { scope: 'col' }, 'Usual'), el('th', { scope: 'col' }, 'Difference'))),
       el('tbody', {}, lines.map(([, mine, , usual, difference, label]) => el('tr', {},
-        el('th', { scope: 'row' }, label), el('td', {}, mine), el('td', {}, usual), el('td', {}, difference))))),
+        el('th', { scope: 'row' }, label), el('td', {}, mine), el('td', {}, usual), el('td', {}, difference)))))),
     el('ul', { className: 'activities' }, similar.items.map(item => el('li', {},
       activityLink({ ...item, sportName: measure.format(item.distanceM && item.durationS ? item.distanceM / item.durationS : null) },
         formatDay(item.day, { month: 'short', day: 'numeric', year: 'numeric' }))))));

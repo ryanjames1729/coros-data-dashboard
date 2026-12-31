@@ -227,12 +227,28 @@ export function createApp({
     return { today, target: await weeklyTarget(), lastOkAt: state.lastOkAt, historyLoading: state.todo.length > 0 };
   }
 
+  // What needs the owner's attention before the numbers can be trusted: a Coros sign-in that
+  // has lapsed, or a last sync that did not finish.
+  async function upkeep() {
+    const [coros, state] = await Promise.all([corosAuth.status(), loadState(db)]);
+    const failed = state.lastRun && state.lastRun.error;
+    return {
+      coros: { state: coros.state, lapsed: Boolean(coros.lapsed) },
+      sync: {
+        lastOkAt: state.lastOkAt,
+        failed: Boolean(failed),
+        code: failed ? state.lastRun.error.code : null,
+        message: failed ? state.lastRun.error.message : null,
+      },
+    };
+  }
+
   app.get('/api/home', async (req, res, next) => {
     try {
       const { today, target, lastOkAt, historyLoading } = await viewContext(req);
       // Enough history for the longest streak the stored year can hold.
       const rows = await db.listActivities({ from: addDays(today, -400) });
-      res.json({ ok: true, ...buildHome(rows, { today, target }), lastOkAt, historyLoading });
+      res.json({ ok: true, ...buildHome(rows, { today, target }), lastOkAt, historyLoading, upkeep: await upkeep() });
     } catch (err) { next(err); }
   });
 

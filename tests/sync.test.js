@@ -554,3 +554,60 @@ test('after a sync the over-reaching status is noted, and a worse one leaves an 
     assert.equal((await outbox()).length, 1);
   } finally { await site.close(); }
 });
+
+test('when the Coros sign-in lapses, Home and Settings ask for a reconnect and stored data stays', async () => {
+  const site = await startSite();
+  const home = async () => (await (await site.request(`/api/home?today=${TODAY}`, { cookie: site.cookie })).json());
+  try {
+    assert.equal((await site.request('/api/sync', { method: 'POST', cookie: site.cookie })).status, 202);
+    await site.idle();
+    const before = await home();
+    assert.deepEqual(before.upkeep.coros, { state: 'connected', lapsed: false });
+    assert.equal(before.upkeep.sync.failed, false);
+    const stored = site.db.activities.size;
+    assert.ok(stored > 0);
+
+    // Coros stops accepting both the access token and the refresh token.
+    coros.expireAccessTokens();
+    coros.state.failRefreshWith = { status: 400, body: { error: 'invalid_grant', error_description: 'expired' } };
+    assert.equal((await site.request('/api/sync', { method: 'POST', cookie: site.cookie })).status, 202);
+    await site.idle();
+
+    const after = await home();
+    assert.deepEqual(after.upkeep.coros, { state: 'disconnected', lapsed: true });
+    assert.equal(after.upkeep.sync.failed, true);
+    assert.equal(after.upkeep.sync.code, 'not_connected');
+    assert.match(after.upkeep.sync.message, /lapsed/);
+    assert.equal(after.upkeep.sync.lastOkAt, before.upkeep.sync.lastOkAt, 'the last complete sync is still the earlier one');
+    assert.equal(site.db.activities.size, stored, 'nothing stored is lost');
+
+    const setup = await (await site.request('/api/setup', { cookie: site.cookie })).json();
+    assert.equal(setup.coros.lapsed, true);
+    assert.match(setup.coros.message, /Connect Coros again/);
+
+    // The hourly job is told plainly, and nothing more is asked of Coros.
+    const calls = coros.state.toolCalls.length;
+    const hourly = await site.request('/api/sync', { method: 'POST', secret: CRON_SECRET });
+    assert.equal(hourly.status, 409);
+    assert.equal((await hourly.json()).code, 'not_connected');
+    assert.equal(coros.state.toolCalls.length, calls);
+
+    // Signing in again clears it.
+    coros.state.failRefreshWith = null;
+    const start = await site.request('/auth/coros/start', { cookie: site.cookie });
+    const back = coros.approve(start.headers.get('location'));
+    await site.request(back.pathname + back.search, { cookie: site.cookie });
+    assert.deepEqual((await home()).upkeep.coros, { state: 'connected', lapsed: false });
+  } finally {
+    coros.state.failRefreshWith = null;
+    await site.close();
+  }
+});
+
+test('someone who disconnected on purpose, or never connected, is not told the sign-in lapsed', async () => {
+  const site = await startSite({ connect: false });
+  try {
+    const never = await (await site.request(`/api/home?today=${TODAY}`, { cookie: site.cookie })).json();
+    assert.deepEqual(never.upkeep.coros, { state: 'disconnected', lapsed: false });
+  } finally { await site.close(); }
+});
