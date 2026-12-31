@@ -26,3 +26,12 @@ Ideas that came up during the build and are not in [SCOPE.md](SCOPE.md). None of
   This extends must-have 3 in SCOPE.md, so it needs Ryan's go-ahead as its own milestone.
   Before it can be planned: a real run's answers from Coros (the download link on a workout
   page) to see which of these Coros sends, and in what form.
+
+## A notice when one sport jumps
+
+The first over-reaching rules flagged a sport whose weekly time was well above its own
+four-week average. On a year that rotates between running, riding, hiking and climbing it went
+off most weeks, so it was removed from the status. A jump in one sport can still matter for
+overuse (a week with three long rides after a month of short ones). It could come back as a
+plain note on Home, weighted by training load and not counted in the status.
+

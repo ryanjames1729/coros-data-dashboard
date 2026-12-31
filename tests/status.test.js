@@ -2,7 +2,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { statusFor, replay, rank, worst } from '../src/status.js';
+import { statusFor, replay, rank, worst, isRecovery } from '../src/status.js';
 import { THRESHOLDS } from '../config/thresholds.js';
 import { addDays } from '../src/metrics.js';
 
@@ -37,7 +37,7 @@ test('a calm stretch is green, with every check listed', () => {
   const status = statusFor(today, calm());
   assert.equal(status.level, 'green');
   assert.deepEqual(status.reasons, []);
-  assert.deepEqual(status.checks.map(entry => entry.key), ['loadRatio', 'time', 'hrv', 'rhr', 'sleep', 'noRest']);
+  assert.deepEqual(status.checks.map(entry => entry.key), ['loadRatio', 'hrv', 'rhr', 'sleep', 'time', 'noRest']);
   assert.ok(status.checks.every(entry => entry.state === 'ok'), JSON.stringify(status.checks));
 });
 
@@ -65,18 +65,23 @@ test('load ratio: a reading up to three days old is used; an older one is not', 
   assert.equal(statusFor(today, stale(4)).level, 'green', 'no reading is not bad news');
 });
 
-test('training time: 25% above the 4-week average is yellow, 50% is red', () => {
-  // The calm week holds 4 hours. Extra time on rest days this week:
+test('training time: double the 4-week average is yellow, and never red on its own', () => {
+  // The calm week holds 4 hours. Extra time on a rest day this week:
   const withExtra = minutes => add(calm(), addDays(today, -5), 100, minutes);   // Tuesday
-  assert.equal(check(statusFor(today, withExtra(59)), 'time').state, 'ok');
-  const yellow = statusFor(today, withExtra(60));
+  assert.equal(check(statusFor(today, withExtra(239)), 'time').state, 'ok');
+  const yellow = statusFor(today, withExtra(240));
   assert.equal(check(yellow, 'time').state, 'yellow');
-  assert.match(check(yellow, 'time').text, /5h 00m in the last 7 days, 25% above your 4-week average of 4h 00m/);
+  assert.match(check(yellow, 'time').text, /8h 00m of training in the last 7 days, 100% above your 4-week average of 4h 00m/);
   assert.equal(yellow.level, 'yellow');
-  assert.equal(check(statusFor(today, withExtra(119)), 'time').state, 'yellow');
-  const red = statusFor(today, withExtra(120));
-  assert.equal(check(red, 'time').state, 'red');
-  assert.equal(red.level, 'red');
+  assert.equal(statusFor(today, withExtra(900)).level, 'yellow', 'however large the jump');
+  assert.equal(THRESHOLDS.trainingTime.yellowPct, 100);
+});
+
+test('training time with a recovery flag stays yellow: only the load ratio leads to red', () => {
+  const data = lastDays(add(calm(), addDays(today, -5), 100, 300), 8, { hrv_avg: 30 });
+  const status = statusFor(today, data);
+  assert.deepEqual(status.reasons.map(reason => reason.key).sort(), ['hrv', 'time']);
+  assert.equal(status.level, 'yellow');
 });
 
 test('training time is not judged on very little training or before five weeks of history', () => {
@@ -91,20 +96,35 @@ test('training time is not judged on very little training or before five weeks o
   assert.equal(check(statusFor(today, add(young, today, 100, 300)), 'time').state, 'unknown');
 });
 
-test('one sport can be flagged on its own while the total is steady', () => {
-  // Swap this week's four runs for cycling: the total is unchanged, cycling has jumped from nothing.
-  const data = calm();
-  const swapped = { ...data, activities: data.activities.map(row => (row.local_date > addDays(today, -7) ? { ...row, sport_type: 200 } : row)) };
-  assert.equal(check(statusFor(today, swapped), 'time:bike'), undefined, 'a sport with no history has nothing to compare with');
+// ── Recovery sessions ───────────────────────────────────────────────────────
 
-  // An hour of climbing a week for ten weeks, then three hours this week.
-  let climber = calm();
-  for (let week = 1; week <= 9; week += 1) climber = add(climber, addDays(today, -7 * week - 2), 801, 60);
-  climber = add(add(add(climber, addDays(today, -6), 801, 60), addDays(today, -3), 801, 60), addDays(today, -1), 801, 60);
-  const status = statusFor(today, climber);
-  assert.equal(check(status, 'time:climb').state, 'red');
-  assert.match(check(status, 'time:climb').text, /Climbing: 3h 00m in the last 7 days, 200% above your 4-week average of 1h 00m/);
-  assert.equal(status.level, 'red');
+const session = (day, minutes, load, sport_type = 104) => ({
+  label_id: `s${day}${minutes}${load}`, sport_type, local_date: day, duration_s: minutes * 60, training_load: load,
+});
+
+test('a session Coros scores lightly is recovery; a harder, longer or unscored one is training', () => {
+  assert.equal(isRecovery(session(today, 90, 30)), true, 'an easy hike: 20 an hour');
+  assert.equal(isRecovery(session(today, 60, 40)), true, 'exactly at the line');
+  assert.equal(isRecovery(session(today, 60, 41)), false, 'too much for its length');
+  assert.equal(isRecovery(session(today, 240, 80)), false, 'gentle but long: too much in all');
+  assert.equal(isRecovery(session(today, 60, null)), false, 'not scored by Coros yet');
+  assert.equal(isRecovery({ ...session(today, 60, 10), training_load: undefined }), false);
+  assert.equal(isRecovery(session(today, 0, 0)), false, 'no length to judge by');
+  assert.deepEqual(THRESHOLDS.recovery, { maxLoadPerHour: 40, maxLoad: 60 });
+});
+
+test('recovery sessions are left out of training time', () => {
+  // Five hours of easy hiking on top of the calm week's four hours of running.
+  let data = calm();
+  for (const back of [1, 3, 5]) data = { ...data, activities: [...data.activities, session(addDays(today, -back), 100, 25)] };
+  const status = statusFor(today, data);
+  assert.equal(check(status, 'time').state, 'ok');
+  assert.match(check(status, 'time').text, /^4h 00m of training in the last 7 days/);
+
+  // The same hours as trail runs do count.
+  let hard = calm();
+  for (const back of [1, 3, 5]) hard = { ...hard, activities: [...hard.activities, session(addDays(today, -back), 100, 150)] };
+  assert.equal(check(statusFor(today, hard), 'time').state, 'yellow');
 });
 
 // ── Recovery ────────────────────────────────────────────────────────────────
@@ -150,19 +170,41 @@ test('recovery signals without readings are unknown, never flagged', () => {
 
 // ── Patterns ────────────────────────────────────────────────────────────────
 
-test('ten active days in a row is yellow; nine is not; a rest day resets it', () => {
+test('ten training days in a row is yellow; nine is not', () => {
   const streak = days => {
     let data = calm();
     data.activities = data.activities.filter(row => row.local_date < addDays(today, -20));   // nothing else in the last three weeks
-    for (let back = 0; back < days; back += 1) data = add(data, addDays(today, -back), 402, 10);   // ten minutes of strength
+    for (let back = 0; back < days; back += 1) data = add(data, addDays(today, -back), 402, 10);   // ten minutes, not scored yet
     return data;
   };
   assert.equal(check(statusFor(today, streak(9)), 'noRest').state, 'ok');
   const ten = statusFor(today, streak(10));
   assert.equal(check(ten, 'noRest').state, 'yellow');
-  assert.match(check(ten, 'noRest').text, /10 active days in a row without a rest day/);
+  assert.match(check(ten, 'noRest').text, /10 training days in a row without a rest or recovery day/);
   assert.equal(ten.level, 'yellow');
   assert.equal(THRESHOLDS.noRestDays.yellow, 10);
+});
+
+test('a day with only a recovery session counts as a rest day', () => {
+  const run = recoveryDay => {
+    const data = calm();
+    data.activities = data.activities.filter(row => row.local_date < addDays(today, -20));
+    for (let back = 0; back < 12; back += 1) {
+      const day = addDays(today, -back);
+      data.activities.push(back === recoveryDay ? session(day, 60, 15) : session(day, 60, 110, 100));
+    }
+    return statusFor(today, data);
+  };
+  assert.match(check(run(-1), 'noRest').text, /12 training days in a row/);
+  const broken = run(4);   // an easy hike five days ago
+  assert.equal(check(broken, 'noRest').state, 'ok');
+  assert.match(check(broken, 'noRest').text, /^4 training days in a row/);
+});
+
+test('a climb counts as climbing however lightly Coros scores it', () => {
+  let data = calm();
+  for (const back of [0, 1, 2]) data = { ...data, activities: [...data.activities, session(addDays(today, -back), 60, 5, 801)] };
+  assert.equal(check(statusFor(today, data), 'climbing').state, 'yellow');
 });
 
 test('a day still in progress does not end a run of active days; a finished one does', () => {

@@ -1,18 +1,23 @@
 // The over-reaching status: green, yellow or red for a day, with the reasons in plain words.
 //
 // Three kinds of signal:
-//   load      load ratio; training time against the previous four weeks, overall and by sport
+//   load      Coros's load ratio (short-term load against long-term load)
 //   recovery  HRV and resting heart rate against your normal range; short nights
-//   pattern   many days without a rest day; climbing several days running
+//   pattern   training time doubling; many training days without a rest or recovery day;
+//             climbing several days running
 //
-// Overall: RED if a load signal is red, or a load signal is yellow together with at least one
-// recovery flag, or all three recovery flags are up. YELLOW if anything else is flagged.
-// Otherwise GREEN. Every number comes from config/thresholds.js.
+// Overall: RED if the load ratio is red, or it is yellow together with at least one recovery
+// flag, or all three recovery flags are up. YELLOW if anything else is flagged. Otherwise
+// GREEN. Only the load ratio can lead to red on its own: it is the one signal that weighs how
+// hard each session was. Every number comes from config/thresholds.js.
+//
+// Sessions Coros scores as very light (an easy hike, a walk) are recovery, not training: they
+// are left out of training time and do not break a run of rest days.
 //
 // A signal Coros gave no data for is "unknown" and never flags: missing data is not bad news.
 
 import { THRESHOLDS } from '../config/thresholds.js';
-import { SPORT_GROUPS, sportGroup } from '../config/sports.js';
+import { sportGroup } from '../config/sports.js';
 import { addDays, daysBetween, isDay, movingAverage, normalRanges, againstRange, RECOVERY_SIGNALS } from './metrics.js';
 
 export const LEVELS = ['green', 'yellow', 'red'];
@@ -24,7 +29,16 @@ const duration = minutes => {
   return whole >= 60 ? `${Math.floor(whole / 60)}h ${String(whole % 60).padStart(2, '0')}m` : `${whole}m`;
 };
 const tidy = value => (Number.isInteger(value) ? String(value) : value.toFixed(1));
-const sportName = key => SPORT_GROUPS.find(group => group.key === key)?.name || key;
+
+// A recovery session: Coros gave it a low training load for its length, and a low load in
+// all. An easy hike or walk is one; so is most strength work, which Coros scores by heart
+// rate. A session Coros has not scored yet counts as training.
+export function isRecovery(row, limits = THRESHOLDS.recovery) {
+  const load = row.training_load === null || row.training_load === undefined ? NaN : Number(row.training_load);
+  const hours = (row.duration_s || 0) / 3600;
+  if (!limits || !Number.isFinite(load) || hours <= 0) return false;
+  return load <= limits.maxLoad && load / hours <= limits.maxLoadPerHour;
+}
 
 // Works out everything that can be worked out once, then answers for any day.
 //   activities: stored activity rows (label_id, sport_type, local_date, duration_s)
@@ -41,20 +55,21 @@ export function createStatusEngine({ activities = [], daily = [], until = null, 
   const length = firstDay ? daysBetween(firstDay, lastDay) + 1 : 0;
   const indexOf = day => daysBetween(firstDay, day);
 
-  // Minutes of activity per day, overall and by sport group, and whether the day had a climb.
+  // Minutes of training per day; whether the day had training at all; and whether it had a
+  // climb. Recovery sessions (see isRecovery) are left out of the
+  // minutes and do not make a day a training day.
   const minutes = { all: new Array(length).fill(0) };
-  for (const { key } of SPORT_GROUPS) minutes[key] = new Array(length).fill(0);
   const active = new Array(length).fill(false);
   const climbed = new Array(length).fill(false);
   for (const row of activities) {
     if (!isDay(row.local_date)) continue;
     const index = indexOf(row.local_date);
     const group = sportGroup(row.sport_type);
+    if (group === 'climb') climbed[index] = true;
+    if (isRecovery(row, thresholds.recovery)) continue;
     const spent = (row.duration_s || 0) / 60;
     minutes.all[index] += spent;
-    minutes[group][index] += spent;
     active[index] = true;
-    if (group === 'climb') climbed[index] = true;
   }
 
   const byDay = new Map(daily.filter(row => isDay(row.day)).map(row => [row.day, row]));
@@ -83,14 +98,14 @@ export function createStatusEngine({ activities = [], daily = [], until = null, 
     return count;
   };
 
-  // Last 7 days against the average of the four 7-day periods before them.
+  // Last 7 days against the average of the four 7-day periods before them. Yellow only.
   function timeCheck(list, index, limits) {
     const current = sum(list, index - 6, index);
     if (index < 34) return { state: 'unknown', current };   // not yet five weeks of history
     const usual = sum(list, index - 34, index - 7) / 4;
     if (usual < limits.minBaselineMin || current < limits.minCurrentMin) return { state: 'ok', current, usual };
     const exact = (current / usual - 1) * 100;
-    const state = exact >= limits.redPct ? 'red' : (exact >= limits.yellowPct ? 'yellow' : 'ok');
+    const state = exact >= limits.yellowPct ? 'yellow' : 'ok';
     // Rounded down for showing, so a figure never reads as having reached a line it has not.
     return { state, current, usual, pct: Math.floor(exact) };
   }
@@ -112,21 +127,6 @@ export function createStatusEngine({ activities = [], daily = [], until = null, 
       add('loadRatio', 'load', 'Load ratio', state, state === 'ok'
         ? `Short-term load is ${latest.toFixed(2)} times your long-term load (yellow above ${thresholds.loadRatio.yellow}).`
         : `Short-term load is ${latest.toFixed(2)} times your long-term load, above ${state === 'red' ? thresholds.loadRatio.red : thresholds.loadRatio.yellow}.`);
-    }
-
-    const overall = timeCheck(minutes.all, index, thresholds.trainingTime);
-    if (overall.state === 'unknown') add('time', 'load', 'Training time', 'unknown', 'Needs five weeks of history to compare.');
-    else if (overall.pct === undefined) add('time', 'load', 'Training time', 'ok', `${duration(overall.current)} in the last 7 days; too little to compare with your 4-week average.`);
-    else {
-      add('time', 'load', 'Training time', overall.state,
-        `${duration(overall.current)} in the last 7 days, ${overall.pct >= 0 ? `${overall.pct}% above` : `${-overall.pct}% below`} your 4-week average of ${duration(overall.usual)}.`);
-    }
-    for (const { key } of SPORT_GROUPS) {
-      const sport = timeCheck(minutes[key], index, thresholds.sportTime);
-      if (sport.state === 'yellow' || sport.state === 'red') {
-        add(`time:${key}`, 'load', `${sportName(key)} time`, sport.state,
-          `${sportName(key)}: ${duration(sport.current)} in the last 7 days, ${sport.pct}% above your 4-week average of ${duration(sport.usual)}.`);
-      }
     }
 
     // ── Recovery ──────────────────────────────────────────────────────────
@@ -158,11 +158,19 @@ export function createStatusEngine({ activities = [], daily = [], until = null, 
       const today = runEndingAt(flags, index);
       return today > 0 || !inProgress ? today : runEndingAt(flags, index - 1);
     };
+    const time = timeCheck(minutes.all, index, thresholds.trainingTime);
+    if (time.state === 'unknown') add('time', 'pattern', 'Training time', 'unknown', 'Needs five weeks of history to compare.');
+    else if (time.pct === undefined) add('time', 'pattern', 'Training time', 'ok', `${duration(time.current)} of training in the last 7 days; too little to compare with your 4-week average.`);
+    else {
+      add('time', 'pattern', 'Training time', time.state,
+        `${duration(time.current)} of training in the last 7 days, ${time.pct >= 0 ? `${time.pct}% above` : `${-time.pct}% below`} your 4-week average of ${duration(time.usual)}.`);
+    }
+
     const activeRun = runOf(active);
     add('noRest', 'pattern', 'Rest days', activeRun >= thresholds.noRestDays.yellow ? 'yellow' : 'ok',
       activeRun >= thresholds.noRestDays.yellow
-        ? `${activeRun} active days in a row without a rest day.`
-        : `${activeRun} active ${activeRun === 1 ? 'day' : 'days'} in a row (flagged at ${thresholds.noRestDays.yellow}).`);
+        ? `${activeRun} training days in a row without a rest or recovery day.`
+        : `${activeRun} training ${activeRun === 1 ? 'day' : 'days'} in a row (flagged at ${thresholds.noRestDays.yellow}).`);
     const climbRun = runOf(climbed);
     if (climbRun >= thresholds.climbingDays.yellow) {
       add('climbing', 'pattern', 'Climbing', 'yellow', `Climbing ${climbRun} days in a row.`);
@@ -174,7 +182,7 @@ export function createStatusEngine({ activities = [], daily = [], until = null, 
     const recoveryFlags = flagged.filter(check => check.kind === 'recovery').length;
     let level = flagged.length > 0 ? 'yellow' : 'green';
     let because = null;
-    if (load.some(check => check.state === 'red')) { level = 'red'; because = 'A load signal is red.'; }
+    if (load.some(check => check.state === 'red')) { level = 'red'; because = 'The load ratio is over the red line.'; }
     else if (load.length > 0 && recoveryFlags > 0) { level = 'red'; because = 'Load is up and recovery is down at the same time.'; }
     else if (recoveryFlags >= 3) { level = 'red'; because = 'HRV, resting heart rate and sleep are all off at once.'; }
 

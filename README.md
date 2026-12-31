@@ -167,20 +167,25 @@ compared with how those weeks felt.
 | Check | Yellow | Red |
 |---|---|---|
 | Load ratio: Coros's 7-day load divided by its 6-week load | above 1.3 | above 1.5 |
-| Training time: the last 7 days against the average of the four weeks before, overall and for each sport | 25% higher | 50% higher |
 | HRV, 7-day average | below your normal range | |
 | Resting heart rate, 7-day average | above your normal range | |
 | Sleep | 3 of the last 5 nights under 6 hours | |
-| Rest days | 10 active days in a row | |
+| Training time: the last 7 days against the average of the four weeks before | at least double, and at least 5 hours | |
+| Rest days | 10 training days in a row | |
 | Climbing or bouldering | 3 days in a row | |
 
-- The day is **red** when a load check is red, when a load check is flagged while HRV, resting
-  heart rate or sleep is flagged too, or when all three of those are flagged at once. It is
+- The day is **red** when the load ratio is red, when it is yellow while HRV, resting heart
+  rate or sleep is flagged too, or when all three of those are flagged at once. It is
   **yellow** when anything else is flagged, and **green** otherwise.
+- Only the load ratio can lead to red on its own, because it is the one figure that weighs how
+  hard each session was. Hours alone cannot tell a recovery hike from a long trail run.
+- **Recovery sessions are not training.** A session Coros scores at 40 training load an hour
+  or less, and 60 or less in all (an easy hike, a walk, most strength work), is left out of
+  training time and counts as a rest day. A climb still counts as climbing. A session Coros
+  has not scored yet counts as training until it has.
 - The normal range is the one on the Recovery tab. A check Coros gave no data for never raises
   the status.
-- The training-time checks need five weeks of history, and ignore small amounts (under two
-  hours a week overall, or an hour and a half for one sport) where a percentage means little.
+- Training time needs five weeks of history.
 - Every number is in [`config/thresholds.js`](config/thresholds.js). The rules are in
   [`src/status.js`](src/status.js).
 - This is a guide worked out from your own numbers. It is not medical advice.

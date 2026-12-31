@@ -241,6 +241,9 @@ current every hour.
   | Days without a rest day | 10 or more | no |
   | Climbing or bouldering | 3 days in a row | no |
 
+  (The training-time row was changed after the replay; see the as-built notes and the README
+  for the rules in force.)
+
   Overall: **red** if any load signal is red, or a load signal is yellow with at least one
   recovery flag, or all three recovery flags are up. **Yellow** if anything else is flagged.
   Otherwise **green**. Email when the status gets worse, at most once a day.
@@ -271,6 +274,15 @@ current every hour.
     emailed the next day if it still holds.
   - The replay is a screen (**How the last 12 months look** on the Home card) instead of a
     one-off report, so it can be looked at again after a threshold changes.
+  - **Rules changed after the replay over Ryan's real year (2026-12-31).** The starting rules
+    made most weeks red. Nearly all of it came from the training-time checks, which count
+    hours and cannot tell a recovery hike from a long trail run; rotating between sports set
+    the per-sport check off most weeks. Coros's load ratio on its own picked out the weeks
+    Ryan named as too much. Now: only the load ratio can lead to red; training time is one
+    overall check, yellow only, at double the 4-week average and at least 5 hours; the
+    per-sport check is gone (noted in [LATER.md](LATER.md)); and sessions Coros scores lightly
+    are recovery, left out of training time and counted as rest days. On his year red is now
+    rare and includes every week he named.
   - After Ryan's first run on GitHub failed with only "disconnected": the email script now
     signs in with one method so a refusal shows as itself, retries a dropped connection,
     tries Gmail's second port, ignores pasted spaces and line breaks, and prints the step and

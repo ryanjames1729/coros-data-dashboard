@@ -138,21 +138,25 @@ function rulesCard(rules) {
   const hours = rules.sleep.shortNightMin / 60;
   const rows = [
     ['Load ratio', `Coros's 7-day load divided by its 6-week load. Yellow above ${rules.loadRatio.yellow}, red above ${rules.loadRatio.red}.`],
-    ['Training time', `The last 7 days against the average of the four weeks before, overall and for each sport. `
-      + `Yellow at ${rules.trainingTime.yellowPct}% higher, red at ${rules.trainingTime.redPct}% higher.`],
     ['HRV', 'Yellow when the 7-day average is below your normal range.'],
     ['Resting heart rate', 'Yellow when the 7-day average is above your normal range.'],
     ['Sleep', `Yellow when ${rules.sleep.shortNights} of the last ${rules.sleep.nights} nights were under ${hours} hours.`],
-    ['Rest days', `Yellow after ${rules.noRestDays.yellow} active days in a row.`],
+    ['Training time', `Yellow when the last 7 days hold ${rules.trainingTime.yellowPct === 100 ? 'at least twice' : `${rules.trainingTime.yellowPct}% more than`} `
+      + `the average of the four weeks before, and at least ${rules.trainingTime.minCurrentMin / 60} hours.`],
+    ['Rest days', `Yellow after ${rules.noRestDays.yellow} training days in a row.`],
     ['Climbing', `Yellow after climbing ${rules.climbingDays.yellow} days in a row.`],
   ];
   return el('section', { className: 'card stack' },
     el('h2', {}, 'The rules'),
     el('dl', { className: 'rules' }, rows.flatMap(([name, text]) => [el('dt', {}, name), el('dd', { className: 'muted' }, text)])),
     el('p', {}, 'The day is ', el('strong', {}, 'red'),
-      ' when a load check is red, when a load check is flagged while HRV, resting heart rate or sleep is too, '
+      ' when the load ratio is red, when it is yellow while HRV, resting heart rate or sleep is flagged too, '
       + 'or when all three of those are flagged at once. It is ', el('strong', {}, 'yellow'),
       ' when anything else is flagged.'),
+    el('p', {}, el('strong', {}, 'Recovery sessions'),
+      ` are not training. A session Coros scores at ${rules.recovery.maxLoadPerHour} training load an hour or less, and `
+      + `${rules.recovery.maxLoad} or less in all, such as an easy hike or walk, is left out of training time and counts as a `
+      + 'rest day. The load ratio already weighs how hard each session was.'),
     el('p', { className: 'muted small' },
       'Every number is in config/thresholds.js. This is a guide worked out from your own numbers, not medical advice.'));
 }

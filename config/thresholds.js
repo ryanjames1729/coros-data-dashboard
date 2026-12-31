@@ -9,20 +9,19 @@ export const THRESHOLDS = {
     maxAgeDays: 3,      // a reading older than this is not used
   },
 
-  // Training time in the last 7 days against the average of the four 7-day periods before.
-  trainingTime: {
-    yellowPct: 25,      // this much higher, or more
-    redPct: 50,
-    minBaselineMin: 120,   // not judged when the 4-week average is under this many minutes a week
-    minCurrentMin: 120,    // or when the last 7 days hold less than this
+  // A recovery session, not training: Coros scored it this lightly. Both must hold. An easy
+  // hike or walk scores well under the hourly figure; an easy run or ride well over it.
+  recovery: {
+    maxLoadPerHour: 40,   // training load per hour of the session, at most
+    maxLoad: 60,          // and training load in all, at most
   },
 
-  // The same comparison for each sport group on its own.
-  sportTime: {
-    yellowPct: 25,
-    redPct: 50,
-    minBaselineMin: 60,
-    minCurrentMin: 90,
+  // Training time (recovery sessions left out) in the last 7 days against the average of the
+  // four 7-day periods before. Yellow only.
+  trainingTime: {
+    yellowPct: 100,        // this much higher, or more: 100 means double
+    minBaselineMin: 120,   // not judged when the 4-week average is under this many minutes a week
+    minCurrentMin: 300,    // or when the last 7 days hold less than this
   },
 
   // Short nights.
@@ -32,6 +31,6 @@ export const THRESHOLDS = {
     shortNights: 3,       // flagged when this many were short
   },
 
-  noRestDays: { yellow: 10 },     // this many active days in a row, or more
+  noRestDays: { yellow: 10 },     // this many training days in a row, or more
   climbingDays: { yellow: 3 },    // climbing or bouldering this many days in a row, or more
 };
