@@ -46,12 +46,13 @@ function corosCard(coros, lastCheck, rerender) {
 
   if (coros.state !== 'connected') {
     const failed = coros.state === 'error' || coros.message !== 'Not connected yet.';
-    card.append(
+    card.append(...[
       failed && el('p', { className: 'error' }, coros.message),
       el('p', { className: 'muted' },
         'You sign in on Coros\'s own page. This app can then read your training data. '
         + 'It never changes anything in your Coros account.'),
-      el('a', { className: 'button primary', href: '/auth/coros/start' }, coros.lapsed ? 'Reconnect Coros' : 'Connect Coros'));
+      el('a', { className: 'button primary', href: '/auth/coros/start' }, coros.lapsed ? 'Reconnect Coros' : 'Connect Coros'),
+    ].filter(Boolean));
     return card;
   }
 
@@ -328,7 +329,7 @@ function syncCard(connected, firstStatus) {
     el('p', { className: 'muted' }, connected
       ? 'Copies your Coros data here every hour. It only reads from Coros.'
       : 'Connect Coros above to start syncing.'),
-    connected && button, note, details);
+    ...[connected && button, note, details].filter(Boolean));
   show(firstStatus);
   if (firstStatus.syncing) watch();
   return card;

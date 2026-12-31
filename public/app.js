@@ -97,7 +97,8 @@ async function route() {
   try {
     const nodes = await screen.render(detail);
     if (turn !== routeCount) return;   // the user moved on while this screen was loading
-    view.replaceChildren(...nodes);
+    // A screen leaves out a card by returning null or false in its place.
+    view.replaceChildren(...nodes.filter(node => node !== null && node !== undefined && node !== false));
     if (location.hash !== shownHash) {   // a new screen, not the same one refreshing itself
       shownHash = location.hash;
       screensShown += 1;
