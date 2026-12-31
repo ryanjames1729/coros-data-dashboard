@@ -271,7 +271,7 @@ The calculations are in [`src/metrics.js`](src/metrics.js) (`normalRanges`, `mov
 ## Insights
 
 The Insights tab shows what the stored year says that single workouts and single days do not.
-Choose 3, 6 or 12 months for the first two charts. Every chart has a line of text above it
+Choose 3, 6 or 12 months for the first four charts. Every chart has a line of text above it
 that follows your finger, and a **Show as a table** link with the same numbers.
 
 - **Training time** is one bar per week, Monday to Sunday, split by sport, with a line for the
@@ -281,9 +281,23 @@ that follows your finger, and a **Show as a table** link with the same numbers.
   its heartbeats (average heart rate times minutes), for running and for cycling. Each dot is
   one workout of 20 minutes or more; the line is the middle value (median) of the six weeks
   up to that workout, once there are three. The figure above compares the line now with the
-  line twelve weeks earlier. Hills, heat, wind and effort all move single workouts, so the
-  line is the thing to read. Trail runs and hikes are left out because climbing decides most
-  of their number.
+  line twelve weeks earlier. Running is worked out from **effort pace** (Coros's pace with
+  the hills taken out) wherever Coros sent one, so hilly runs, flat runs and trail runs
+  share one line. Heat, wind, footing and effort still move single workouts, so the line is
+  the thing to read. Hikes are left out.
+- **Pace against heart rate** answers "do my Coros zones fit me?". Coros draws six zones
+  from your threshold pace and six from your threshold heart rate. Each run is one mark on
+  a six-by-six grid: pace zone across (by effort pace), heart-rate zone up (by average
+  heart rate), against the thresholds Coros held that day. A run in a shaded box had the
+  same zone by both. Marks below the boxes mean pace read higher; marks above mean heart
+  rate read higher. Road runs and trail runs are marked apart, because rough ground costs
+  heartbeats that effort pace does not count. The text above the chart counts your last 10
+  road runs and says which way they lean: mostly the same zone (6 in 10 or more) means the
+  thresholds fit; half or more leaning one way is the pattern of a threshold in Coros being
+  out of date.
+- **Recovery** is how far heart rate fell in the first minute after each run and ride, with
+  the same six-week middle line as Efficiency. The hourly sync fetches these readings by
+  itself: up to 5 per run, newest first, for workouts from the last 90 days.
 - **The morning after** sorts every day by its training load: rest (no workout), then light,
   moderate and hard, which split your own training days into thirds. For each group it shows
   the next morning's HRV and resting heart rate against that morning's normal (the average of
@@ -292,8 +306,8 @@ that follows your finger, and a **Show as a table** link with the same numbers.
   mornings. Days with a workout Coros has not scored yet, and mornings without a reading, are
   left out.
 
-The calculations are in [`src/insights.js`](src/insights.js), with every limit named at the
-top of its section.
+The calculations are in [`src/insights.js`](src/insights.js) and
+[`src/zones.js`](src/zones.js), with every limit named at the top of its section.
 
 ## Workout pages
 
@@ -307,7 +321,7 @@ workouts.
   the hills taken out, as Coros works it out) and a third chart with a chooser: cadence,
   stride length, ground time or power.
 - **How it went** reads Coros's separate figures together. It opens with one line, then up
-  to four reads. Each appears only when Coros sent its numbers, so a ride or a run recorded
+  to five reads. Each appears only when Coros sent its numbers, so a ride or a run recorded
   without some sensor shows fewer.
   - **Hills:** effort pace beside the pace on the watch, and what the route cost or gave
     back. Within 2% the route reads as flat.
@@ -320,15 +334,27 @@ workouts.
   - **Form:** cadence, stride length and ground time, first half against second half. Form
     "slipped" means cadence fell 2% or more, or ground time rose 3% or more, at the same
     effort. It also says whether your changes of pace came from stride length or cadence.
+  - **Zones** (runs and trail runs): time in each zone by effort pace beside time in each
+    zone by heart rate, and whether the two agreed. They "agree" when they share a zone for
+    60% of the run or more; one "reads higher" when it does for half the run or more. Each
+    lap is placed whole in a zone, because laps are the finest thing Coros sends, so this
+    is coarser than the Coros app's own time-in-zone. **The zones used** underneath lists
+    the edges, to check against the app.
   - **Recovery:** how far heart rate fell one and two minutes after you stopped the watch,
     with the curve. Shown for any sport Coros has a reading for.
 
   The thresholds are starting values, in one place at the top of
-  [`src/analysis.js`](src/analysis.js).
-- **Recovery readings** cost one more read-only request per workout, made the first time it
-  is opened and then kept. They need two new columns: run
-  [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor once more after
-  updating. Until then the page works as before, without the recovery read.
+  [`src/analysis.js`](src/analysis.js) and [`src/zones.js`](src/zones.js).
+- **Zones are worked out the way the Coros app does**, from the threshold heart rate and
+  threshold pace Coros sends each day and the percentage bands on the app's Heart Rate Zone
+  (lactate threshold) and Pace Zone screens. Those bands are at the top of
+  [`src/zones.js`](src/zones.js); if you change the zones in the Coros app, change them
+  there too. Pace edges can sit a second or two from the app's through rounding.
+- **Recovery readings** cost one more read-only request per workout. The sync fetches them
+  for recent workouts, and a workout page fetches its own the first time it is opened. They
+  need three new columns: run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase
+  SQL editor once more after updating. Until then everything works as before, without the
+  recovery read and the Recovery chart.
 
 - **Laps** are fetched from Coros the first time a workout is opened and then kept, so the
   first visit takes a moment longer. This needs the `activity_laps` table: run

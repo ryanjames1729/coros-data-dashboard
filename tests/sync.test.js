@@ -1,11 +1,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server.js';
-import { createMemoryDb, MAX_SUMMARY_TRIES } from '../src/db.js';
+import { createMemoryDb, MAX_SUMMARY_TRIES, MAX_DETAIL_TRIES } from '../src/db.js';
 import { READ_ONLY_TOOLS } from '../src/coros/client.js';
 import {
   runSync, loadState, describeState, addDays, daysBetween,
-  DEFAULT_BUDGET, HISTORY_DAYS, STATE_SETTING,
+  DEFAULT_BUDGET, HISTORY_DAYS, STATE_SETTING, RECOVERIES_PER_RUN, RECOVERY_DAYS,
 } from '../src/sync.js';
 import { createFakeAccount, standInClient } from './fixtures/fake-account.js';
 import { startFakeCoros } from './helpers/fake-coros.js';
@@ -608,4 +608,47 @@ test('someone who disconnected on purpose, or never connected, is not told the s
     const never = await (await site.request(`/api/home?today=${TODAY}`, { cookie: site.cookie })).json();
     assert.deepEqual(never.upkeep.coros, { state: 'disconnected', lapsed: false });
   } finally { await site.close(); }
+});
+
+// ── Recovery readings ───────────────────────────────────────────────────────
+
+test('each run asks for a few recovery readings, newest first, and only for the last three months', async () => {
+  const context = setup();
+  const state = await context.sync();
+  const asked = context.client.calls.filter(call => call.name === 'queryActivityDetail');
+  assert.equal(asked.length, RECOVERIES_PER_RUN);
+  assert.equal(state.lastRun.recoveries, RECOVERIES_PER_RUN);
+  const newest = [...context.db.activities.values()]
+    .sort((a, b) => (a.local_date === b.local_date ? b.start_ts - a.start_ts : (a.local_date < b.local_date ? 1 : -1)))
+    .slice(0, RECOVERIES_PER_RUN);
+  assert.deepEqual(asked.map(call => call.args.labelId), newest.map(row => row.label_id));
+  assert.ok(newest.every(row => row.detail_at), 'each is marked as asked, reading or not');
+  assert.ok(newest.some(row => row.recovery && row.recovery.startHr > row.recovery.oneMinHr));
+
+  await untilComplete(context);
+  for (let turn = 0; turn < 30; turn += 1) await context.sync();
+  const cutoff = addDays(TODAY, -RECOVERY_DAYS);
+  const rows = [...context.db.activities.values()];
+  assert.ok(rows.filter(row => row.local_date >= cutoff).every(row => row.detail_at), 'the last three months are all asked');
+  assert.ok(rows.filter(row => row.local_date < cutoff).every(row => !row.detail_at), 'older workouts are left alone');
+  const before = context.client.calls.length;
+  await context.sync();
+  assert.equal(context.client.calls.slice(before).filter(call => call.name === 'queryActivityDetail').length, 0, 'nothing is asked twice');
+});
+
+test('a recovery reading Coros cannot give is tried a few times, then left alone, without failing the run', async () => {
+  const context = setup();
+  context.account.override = name => (name === 'queryActivityDetail' ? 'Something else entirely' : undefined);
+  const state = await context.sync();
+  assert.equal(state.lastRun.error, null);
+  assert.equal(state.lastRun.recoveries, 0);
+  const tried = [...context.db.activities.values()].filter(row => row.detail_tries > 0).map(row => row.label_id);
+  assert.equal(tried.length, RECOVERIES_PER_RUN);
+  for (let turn = 1; turn < MAX_DETAIL_TRIES; turn += 1) await context.sync();
+  assert.ok(tried.map(id => context.db.activities.get(id)).every(row => row.detail_tries === MAX_DETAIL_TRIES && !row.detail_at));
+  const before = context.client.calls.length;
+  await context.sync();
+  const again = context.client.calls.slice(before).filter(call => call.name === 'queryActivityDetail').map(call => call.args.labelId);
+  assert.equal(again.length, RECOVERIES_PER_RUN);
+  assert.ok(again.every(id => !tried.includes(id)), 'the same workouts are not asked a fourth time');
 });

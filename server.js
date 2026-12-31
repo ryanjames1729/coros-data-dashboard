@@ -21,7 +21,8 @@
 //   GET  /api/status           → today's green / yellow / red status and every check behind it
 //   GET  /api/status/history   → the same rules replayed over the stored year, by week
 //   GET  /api/status/export    → the numbers behind the status, as a download
-//   GET  /api/insights         → weekly time by sport, distance per heartbeat, response to hard days
+//   GET  /api/insights         → weekly time by sport, distance per heartbeat, runs on the zone grid,
+//                                recovery after workouts, response to hard days
 //   POST /api/alerts/test      → queues a test email for the hourly job to send
 //   GET  /api/alerts/outbox    → emails waiting to be sent (hourly job)
 //   POST /api/alerts/delivered → the hourly job says which it sent
@@ -45,12 +46,18 @@ import { createCorosAuth, DEFAULT_MCP_URL, CALLBACK_PATH } from './src/coros/oau
 import { createCorosClient } from './src/coros/client.js';
 import { runConnectionCheck, summarize, CHECK_SETTING } from './src/coros/check.js';
 import { createSync, loadState } from './src/sync.js';
-import { buildActivity, createActivityReader, pickSimilar, SIMILAR_DAYS } from './src/activity.js';
+import { buildActivity, createActivityReader, pickSimilar, runFigures, SIMILAR_DAYS } from './src/activity.js';
+import { thresholdsOn, TRAIL_RUN } from './src/zones.js';
 import { statusFor, replay } from './src/status.js';
 import { createAlerts } from './src/alerts.js';
 import { buildInsights, ratioSeries } from './src/insights.js';
 import { THRESHOLDS } from './config/thresholds.js';
-import { sportGroup } from './config/sports.js';
+import { sportGroup, SPORT_GROUPS } from './config/sports.js';
+
+// The sports a run's effort pace is read for on Insights: road, treadmill and track, and
+// trail runs.
+const RUN_SPORT_TYPES = [...SPORT_GROUPS.find(group => group.key === 'run').codes, TRAIL_RUN];
+const THRESHOLD_LOOKBACK_DAYS = 120;   // how far back a workout page looks for Coros's thresholds
 import {
   buildHome, buildCalendar, buildRecovery, resolveToday, clampTarget, addDays, DEFAULT_WEEKLY_TARGET,
   RECOVERY_DAYS, BASELINE_DAYS,
@@ -287,11 +294,20 @@ export function createApp({
   app.get('/api/insights', async (req, res, next) => {
     try {
       const { today, lastOkAt, historyLoading } = await viewContext(req);
-      const [activities, daily] = await Promise.all([
-        db.listActivities({ from: addDays(today, -400) }),
+      const from = addDays(today, -400);
+      const [activities, daily, summaries, recoveries] = await Promise.all([
+        db.listActivities({ from }),
         db.listDaily({ from: addDays(today, -470) }),
+        db.listSummaries({ from, sportTypes: RUN_SPORT_TYPES }),
+        db.listRecoveries({ from }),
       ]);
-      res.json({ ok: true, ...buildInsights({ activities, daily, today }), lastOkAt, historyLoading });
+      // Effort pace comes from each run's stored summary, recovery from its activity detail.
+      const effort = new Map(summaries.map(entry => [entry.label_id, runFigures(entry.summary).effortSpeedMps]));
+      const recovery = new Map(recoveries.map(entry => [entry.label_id, entry.recovery]));
+      const enriched = activities.map(row => ({
+        ...row, effort_speed_mps: effort.get(row.label_id) ?? null, recovery: recovery.get(row.label_id) ?? null,
+      }));
+      res.json({ ok: true, ...buildInsights({ activities: enriched, daily, today }), lastOkAt, historyLoading });
     } catch (err) { next(err); }
   });
 
@@ -355,9 +371,11 @@ export function createApp({
       // The similar workouts' own summaries, so runs can be compared by effort pace as well.
       const picked = pickSimilar(found.row, rows).map(row => row.label_id);
       const summaries = new Map((picked.length ? await db.getSummaries(picked) : []).map(entry => [entry.label_id, entry.summary]));
+      // The thresholds Coros gave around the day of the workout, for its zones.
+      const daily = await db.listDaily({ from: addDays(found.row.local_date, -THRESHOLD_LOOKBACK_DAYS) });
       res.json({
         ok: true,
-        ...buildActivity(found.row, { lapData: found.lapData, rows, summaries }),
+        ...buildActivity(found.row, { lapData: found.lapData, rows, summaries, thresholds: thresholdsOn(daily, found.row.local_date) }),
         notice: found.notice ? { code: found.notice, message: NOTICES[found.notice] } : null,
       });
     } catch (err) { next(err); }

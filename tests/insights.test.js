@@ -7,9 +7,12 @@ import { createApp } from '../server.js';
 import { createDb } from '../src/db.js';
 import { addDays } from '../src/metrics.js';
 import {
-  quantile, weeklyVolume, ratioSeries, efficiency, loadResponse, buildInsights,
+  quantile, weeklyVolume, ratioSeries, efficiency, recoveryTrend, loadResponse, buildInsights,
   EFFICIENCY_MIN_S, RESPONSE_MIN_MORNINGS,
 } from '../src/insights.js';
+import { runSync } from '../src/sync.js';
+import { createMemoryDb } from '../src/db.js';
+import { createFakeAccount, standInClient } from './fixtures/fake-account.js';
 
 const TODAY = '2030-06-26';   // a Wednesday
 
@@ -89,6 +92,46 @@ test('efficiency is metres per heartbeat for runs and rides long enough to count
   assert.equal(run.change, null);
   assert.equal(bike.key, 'bike');
   assert.deepEqual(bike.points.map(point => point.value), [4]);
+});
+
+test('running efficiency uses effort pace where Coros sent one, which lets trail runs join', () => {
+  const [run] = efficiency([
+    // 3 m/s on the watch, but worth 3.3 m/s with the hills taken out: 3.3 × 60 / 150 = 1.32
+    workout('2030-06-18', { distance_m: 9000, duration_s: 3000, avg_hr: 150, effort_speed_mps: 3.3 }),
+    workout('2030-06-19', { distance_m: 9000, duration_s: 3000, avg_hr: 150 }),                                  // no effort pace: real pace, 1.2
+    workout('2030-06-20', { sport_type: 102, distance_m: 8000, duration_s: 4000, avg_hr: 160, effort_speed_mps: 2.8 }),   // 2.8 × 60 / 160 = 1.05
+    workout('2030-06-21', { sport_type: 102, distance_m: 8000, duration_s: 4000, avg_hr: 160 }),                 // a trail run without one: left out
+    workout('2030-06-22', { sport_type: 104, effort_speed_mps: 2 }),                                             // a hike stays out
+    workout('2030-06-23', { sport_type: 200, distance_m: 30_000, duration_s: 3600, avg_hr: 125, effort_speed_mps: 9 }),   // rides ignore it
+  ], { today: TODAY });
+  assert.deepEqual(run.points.map(point => [point.day, point.value, point.speedMps, point.effort, point.trail]), [
+    ['2030-06-18', 1.32, 3.3, true, false],
+    ['2030-06-19', 1.2, 3, false, false],
+    ['2030-06-20', 1.05, 2.8, true, true],
+  ]);
+  const [, bike] = efficiency([workout('2030-06-23', { sport_type: 200, distance_m: 30_000, duration_s: 3600, avg_hr: 125, effort_speed_mps: 9 })], { today: TODAY });
+  assert.deepEqual([bike.points[0].value, bike.points[0].effort], [4, false]);
+});
+
+test('recovery is the fall in the first minute after each run and ride, with the same six-week middle', () => {
+  const reading = (startHr, oneMinHr, twoMinHr = null) => ({ startHr, oneMinHr, twoMinHr, samples: [] });
+  const [run, bike] = recoveryTrend([
+    workout('2030-06-01', { recovery: reading(160, 135, 120) }),
+    workout('2030-06-08', { recovery: reading(150, 120) }),
+    workout('2030-06-15', { sport_type: 102, recovery: reading(170, 148, 139) }),
+    workout('2030-06-16', { recovery: null }),                              // Coros had no reading
+    workout('2030-06-17', {}),                                              // not asked yet
+    workout('2030-06-18', { sport_type: 104, recovery: reading(120, 100) }),   // a hike: not charted
+    workout('2030-06-20', { sport_type: 200, recovery: reading(140, 110, 100) }),
+  ], { today: TODAY });
+  assert.deepEqual(run.points.map(point => [point.day, point.value, point.startHr, point.twoMin, point.trail]), [
+    ['2030-06-01', 25, 160, 40, false],
+    ['2030-06-08', 30, 150, null, false],
+    ['2030-06-15', 22, 170, 31, true],
+  ]);
+  assert.deepEqual(run.trend, [null, null, 25], 'the middle of 25, 30 and 22');
+  assert.equal(run.change, null);
+  assert.deepEqual(bike.points.map(point => point.value), [30]);
 });
 
 test('the efficiency trend is the middle of six weeks, compared with twelve weeks earlier', () => {
@@ -176,6 +219,9 @@ test('the Insights page holds all three and says when there is nothing', () => {
   assert.ok(page.volume.length >= 9);
   assert.deepEqual(page.efficiency.map(sport => sport.key), ['run', 'bike']);
   assert.equal(page.response.ready, true);
+  assert.deepEqual(page.zoneFit.points, [], 'no effort paces in this data, so nothing on the zone grid');
+  assert.deepEqual(page.zoneFit.recent, { road: null, trail: null });
+  assert.deepEqual(page.recovery.map(sport => [sport.key, sport.points.length]), [['run', 0], ['bike', 0]]);
   assert.equal(buildInsights({ activities: [], daily: [], today: TODAY }).hasData, false);
 });
 
@@ -209,6 +255,32 @@ test('the insights address needs a session and answers from what is stored', asy
   assert.equal(page.volume[page.volume.length - 1].inProgress, true);
   assert.equal(page.response.ready, true);
   assert.equal(JSON.stringify(page).includes('location'), false, 'no places');
+});
+
+test('the insights address adds effort pace, zones and recovery from what the sync stored', async t => {
+  const today = '2030-03-10';
+  const db = createMemoryDb();
+  const client = standInClient(createFakeAccount({ today }), db);
+  for (let turn = 0; turn < 30; turn += 1) await runSync({ client, db, now: () => Date.parse(`${today}T12:00:00Z`) });
+  const app = createApp({ env: ENV, db, now: () => Date.parse(`${today}T15:00:00Z`) });
+  const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const login = await fetch(`${base}/api/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: ENV.DASHBOARD_PASSWORD }),
+  });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const page = await (await fetch(`${base}/api/insights?today=${today}`, { headers: { cookie } })).json();
+
+  const run = page.efficiency.find(sport => sport.key === 'run');
+  assert.ok(run.points.length > 0 && run.points.every(point => point.effort), 'every made-up run has an effort pace');
+  assert.ok(page.zoneFit.points.length > 0);
+  assert.ok(page.zoneFit.points.every(point => point.kind === 'road' && point.paceZone >= 1 && point.hrZone >= 1 && point.pacePct > 0));
+  assert.equal(page.zoneFit.recent.road.count, Math.min(10, page.zoneFit.points.length));
+  const recovered = page.recovery.find(sport => sport.key === 'run');
+  assert.ok(recovered.points.length > 0, 'the sync fetched recovery readings without a workout being opened');
+  assert.ok(recovered.points.every(point => point.value > 0 && point.startHr > 0));
+  assert.equal(JSON.stringify(page).includes('samples'), false, 'the second-by-second readings stay on the workout page');
 });
 
 test('the status answers carry the load ratio to draw, with its yellow and red lines', async t => {

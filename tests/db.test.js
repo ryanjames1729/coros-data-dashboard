@@ -275,3 +275,62 @@ test('Supabase: tidying old responses removes routine ones only', async () => {
   assert.equal(await db.pruneRawResponses(future), 1);
   assert.deepEqual(supabase.tables().raw_responses.map(row => row.tool), ['querySportRecords']);
 });
+
+// ── What the Supabase version asks for ──────────────────────────────────────
+
+// A stand-in that takes any chain of query calls, notes them, and answers when awaited.
+function recordingClient(answer) {
+  const calls = [];
+  const chain = table => {
+    const query = new Proxy({}, {
+      get(target, name) {
+        if (name === 'then') return (resolve, reject) => Promise.resolve(answer(table, calls)).then(resolve, reject);
+        return (...args) => { calls.push([table, name, ...args]); return query; };
+      },
+    });
+    return query;
+  };
+  return { calls, from: chain };
+}
+
+test('daily rows come back with the thresholds the zones are worked out from', async () => {
+  const client = recordingClient(() => ({ data: [], error: null }));
+  await createSupabaseDb(client).listDaily({ from: '2030-01-01' });
+  const [, , columns] = client.calls.find(call => call[1] === 'select');
+  for (const column of ['threshold_hr', 'threshold_pace_s', 'hrv_avg', 'load_ratio']) assert.ok(columns.split(', ').includes(column), column);
+});
+
+test('run summaries are read for the named sports only, and only where one is stored', async () => {
+  const client = recordingClient(() => ({ data: [{ label_id: '1', summary: { lines: [] } }], error: null }));
+  const rows = await createSupabaseDb(client).listSummaries({ from: '2030-01-01', sportTypes: [100, 102] });
+  assert.deepEqual(rows, [{ label_id: '1', summary: { lines: [] } }]);
+  assert.deepEqual(client.calls.find(call => call[1] === 'in'), ['activities', 'in', 'sport_type', [100, 102]]);
+  assert.deepEqual(client.calls.find(call => call[1] === 'gte'), ['activities', 'gte', 'local_date', '2030-01-01']);
+});
+
+test('a database without the recovery columns yet reads as nothing to show and nothing to fetch', async () => {
+  for (const code of ['42703', 'PGRST204']) {
+    const db = createSupabaseDb(recordingClient(() => ({ data: null, error: { code, message: 'column activities.recovery does not exist' } })));
+    assert.deepEqual(await db.listRecoveries({ from: '2030-01-01' }), []);
+    assert.deepEqual(await db.activitiesNeedingDetail(5, '2030-01-01'), []);
+    assert.equal(await db.noteDetailFailure('123'), undefined);
+  }
+  const broken = createSupabaseDb(recordingClient(() => ({ data: null, error: { code: '500', message: 'down' } })));
+  await assert.rejects(broken.listRecoveries({ from: '2030-01-01' }), /recovery readings/);
+});
+
+test('the stand-in database keeps recovery readings and counts failed tries', async () => {
+  const db = createMemoryDb();
+  await db.upsertActivities([
+    { label_id: '1', sport_type: 100, local_date: '2030-01-05', start_ts: 5 },
+    { label_id: '2', sport_type: 100, local_date: '2030-01-06', start_ts: 6 },
+    { label_id: '3', sport_type: 200, local_date: '2029-10-01', start_ts: 1 },
+  ]);
+  assert.deepEqual((await db.activitiesNeedingDetail(5, '2030-01-01')).map(row => row.label_id), ['2', '1'], 'newest first, from the day given');
+  await db.saveActivityDetail('2', { recovery: { startHr: 150, oneMinHr: 120, twoMinHr: 110, samples: [150, 149] } });
+  await db.saveActivityDetail('1', { recovery: null });
+  assert.deepEqual(await db.activitiesNeedingDetail(5, '2030-01-01'), []);
+  assert.deepEqual((await db.listRecoveries({ from: '2029-01-01' })).map(row => [row.label_id, row.recovery.startHr]), [['2', 150]]);
+  for (let turn = 0; turn < 3; turn += 1) await db.noteDetailFailure('3');
+  assert.deepEqual(await db.activitiesNeedingDetail(5, '2029-01-01'), [], 'left alone after three tries');
+});

@@ -1,0 +1,158 @@
+// Training zones, worked out the way the Coros app shows them, and whether a run's pace zone
+// and heart-rate zone agree.
+//
+// Coros sends no zones with a workout. It does send the threshold heart rate and threshold
+// pace day by day (stored by the sync), and its app draws six zones from each as bands of
+// that threshold. The bands below are the ones on the app's Heart Rate Zone (lactate
+// threshold) and Pace Zone screens. If they are edited in the Coros app, this file has to
+// follow by hand.
+
+import { sportGroup } from '../config/sports.js';
+
+export const ZONES = [
+  { n: 1, name: 'Recovery' },
+  { n: 2, name: 'Aerobic Endurance' },
+  { n: 3, name: 'Aerobic Power' },
+  { n: 4, name: 'Threshold' },
+  { n: 5, name: 'Anaerobic Endurance' },
+  { n: 6, name: 'Anaerobic Power' },
+];
+
+// Where zones 2 to 6 begin, as a share of the threshold. Heart rate: of threshold heart rate.
+// Pace: of threshold speed, so 0.86 is a pace 14% slower than threshold.
+export const HR_BANDS = [0.80, 0.90, 0.95, 1.02, 1.06];
+export const PACE_BANDS = [0.73, 0.86, 0.93, 1.02, 1.13];
+
+export const TRAIL_RUN = 102;            // Coros's sport code; hikes are not judged by pace zone
+export const ZONE_AGREE_SHARE = 0.6;     // same zone for this share of the time: they agree
+export const ZONE_LEAN_SHARE = 0.5;      // one reads higher for this share: it leans that way
+export const ZONE_MIN_COVER = 0.8;       // laps with both figures must cover this much of the time
+export const ZONE_RECENT_RUNS = 10;      // "lately" on Insights is this many runs of a kind
+export const ZONE_MIN_RUNS = 3;          // fewer runs of a kind than this say nothing about a lean
+
+const has = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
+const round = (value, places = 1) => Math.round(value * 10 ** places) / 10 ** places;
+
+// The first heart rate of zones 2 to 6, in beats per minute. Coros shows whole beats: zone 2
+// starts at 80% of threshold, and each later zone one beat above the band before it.
+export function hrZoneStarts(thresholdHr) {
+  return HR_BANDS.map((band, index) => Math.round(thresholdHr * band) + (index === 0 ? 0 : 1));
+}
+
+export function hrZone(hr, thresholdHr) {
+  if (!has(hr) || !has(thresholdHr)) return null;
+  return 1 + hrZoneStarts(thresholdHr).filter(start => hr >= start).length;
+}
+
+// The slowest speed of zones 2 to 6, in metres per second.
+export const paceZoneStarts = thresholdSpeedMps => PACE_BANDS.map(band => thresholdSpeedMps * band);
+
+export function paceZone(speedMps, thresholdSpeedMps) {
+  if (!has(speedMps) || !has(thresholdSpeedMps)) return null;
+  return 1 + PACE_BANDS.filter(band => speedMps / thresholdSpeedMps >= band).length;
+}
+
+// The thresholds in force on a day: the latest Coros sent on or before it, or failing that
+// the first it sent afterwards. Coros gives threshold pace in seconds per kilometre.
+//   -> { hr, speedMps, day } or null when either threshold has never been sent
+export function thresholdsOn(dailyRows, day) {
+  const pick = column => {
+    const known = dailyRows.filter(row => has(Number(row[column]))).sort((a, b) => (a.day < b.day ? -1 : 1));
+    const before = known.filter(row => row.day <= day);
+    return before.length ? before[before.length - 1] : (known[0] || null);
+  };
+  const hr = pick('threshold_hr');
+  const pace = pick('threshold_pace_s');
+  if (!hr || !pace) return null;
+  return { hr: Number(hr.threshold_hr), speedMps: 1000 / Number(pace.threshold_pace_s), day: hr.day > pace.day ? hr.day : pace.day };
+}
+
+// ── One run, lap by lap ─────────────────────────────────────────────────────
+
+// Each lap is placed whole in a pace zone by its effort pace and in a heart-rate zone by its
+// average heart rate. Coros sends nothing finer than laps.
+//   -> { zones: [{ n, name, paceS, hrS }]   seconds in each zone by pace and by heart rate
+//        sameShare, paceHigherShare, hrHigherShare    shares of the time
+//        verdict: 'agree' | 'pace_higher' | 'hr_higher' | 'mixed'
+//        thresholds: { hr, speedMps, day }, hrStarts: [bpm ×5], paceStarts: [m/s ×5] }
+//      or null without thresholds, or when too few laps carry both figures
+export function zoneRead(laps, thresholds) {
+  if (!thresholds) return null;
+  const total = laps.reduce((sum, lap) => sum + (has(lap.timeS) ? lap.timeS : 0), 0);
+  const usable = laps.filter(lap => has(lap.timeS) && has(lap.effortSpeedMps) && has(lap.avgHr));
+  const covered = usable.reduce((sum, lap) => sum + lap.timeS, 0);
+  if (usable.length === 0 || covered < total * ZONE_MIN_COVER) return null;
+
+  const zones = ZONES.map(zone => ({ ...zone, paceS: 0, hrS: 0 }));
+  const seconds = { same: 0, paceHigher: 0, hrHigher: 0 };
+  for (const lap of usable) {
+    const byPace = paceZone(lap.effortSpeedMps, thresholds.speedMps);
+    const byHr = hrZone(lap.avgHr, thresholds.hr);
+    zones[byPace - 1].paceS += lap.timeS;
+    zones[byHr - 1].hrS += lap.timeS;
+    seconds[byPace === byHr ? 'same' : (byPace > byHr ? 'paceHigher' : 'hrHigher')] += lap.timeS;
+  }
+  const share = value => round(value / covered, 3);
+  const shares = { sameShare: share(seconds.same), paceHigherShare: share(seconds.paceHigher), hrHigherShare: share(seconds.hrHigher) };
+  let verdict = 'mixed';
+  if (shares.sameShare >= ZONE_AGREE_SHARE) verdict = 'agree';
+  else if (shares.paceHigherShare >= ZONE_LEAN_SHARE) verdict = 'pace_higher';
+  else if (shares.hrHigherShare >= ZONE_LEAN_SHARE) verdict = 'hr_higher';
+  return {
+    zones: zones.map(zone => ({ ...zone, paceS: Math.round(zone.paceS), hrS: Math.round(zone.hrS) })),
+    ...shares, verdict, thresholds,
+    hrStarts: hrZoneStarts(thresholds.hr),
+    paceStarts: paceZoneStarts(thresholds.speedMps),
+  };
+}
+
+// ── Across runs ─────────────────────────────────────────────────────────────
+
+// One point per run: its effort pace and its average heart rate, each as a percentage of
+// that day's threshold. A run whose two zones match sits on the diagonal of the zone grid.
+// Road and trail are kept apart: rough footing costs heart rate that effort pace cannot see.
+//   rows: activities with effort_speed_mps set (see buildInsights)
+//   -> { points: [{ id, day, kind: 'road' | 'trail', pacePct, hrPct, paceZone, hrZone, effortSpeedMps, avgHr }],
+//        recent: { road, trail }   the last few runs of each kind:
+//                                  { count, same, paceHigher, hrHigher, verdict } | null
+//        bands: { pace: [%×5], hr: [%×5] } }
+export function zoneFit(rows, dailyRows, { today, from }) {
+  const points = [];
+  for (const row of rows) {
+    const road = sportGroup(row.sport_type) === 'run';
+    if (!road && row.sport_type !== TRAIL_RUN) continue;
+    if (!(row.local_date >= from && row.local_date <= today) || !has(row.effort_speed_mps) || !has(row.avg_hr)) continue;
+    const thresholds = thresholdsOn(dailyRows, row.local_date);
+    if (!thresholds) continue;
+    points.push({
+      id: row.label_id, day: row.local_date, kind: road ? 'road' : 'trail',
+      pacePct: round((row.effort_speed_mps / thresholds.speedMps) * 100),
+      hrPct: round((row.avg_hr / thresholds.hr) * 100),
+      paceZone: paceZone(row.effort_speed_mps, thresholds.speedMps),
+      hrZone: hrZone(row.avg_hr, thresholds.hr),
+      effortSpeedMps: row.effort_speed_mps, avgHr: row.avg_hr,
+    });
+  }
+  points.sort((a, b) => (a.day === b.day ? (a.id < b.id ? -1 : 1) : (a.day < b.day ? -1 : 1)));
+  const lately = kind => {
+    const last = points.filter(point => point.kind === kind).slice(-ZONE_RECENT_RUNS);
+    if (last.length === 0) return null;
+    const count = last.length;
+    const same = last.filter(point => point.paceZone === point.hrZone).length;
+    const paceHigher = last.filter(point => point.paceZone > point.hrZone).length;
+    const hrHigher = count - same - paceHigher;
+    let verdict = null;   // too few runs to say
+    if (count >= ZONE_MIN_RUNS) {
+      if (same / count >= ZONE_AGREE_SHARE) verdict = 'agree';
+      else if (paceHigher / count >= ZONE_LEAN_SHARE) verdict = 'pace_higher';
+      else if (hrHigher / count >= ZONE_LEAN_SHARE) verdict = 'hr_higher';
+      else verdict = 'mixed';
+    }
+    return { count, same, paceHigher, hrHigher, verdict };
+  };
+  return {
+    points,
+    recent: { road: lately('road'), trail: lately('trail') },
+    bands: { pace: PACE_BANDS.map(band => Math.round(band * 100)), hr: HR_BANDS.map(band => Math.round(band * 100)) },
+  };
+}

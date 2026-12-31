@@ -10,6 +10,7 @@
 //   ratioChart(spec)    the load ratio day by day over its yellow and red zones (Home, Status)
 //   stackedBars(spec)   weekly totals split into parts, with an average line (Insights)
 //   scatterTrend(spec)  one dot per workout with a trend line through them (Insights)
+//   zoneGrid(spec)      one mark per run on a six-by-six grid of pace and heart-rate zones (Insights)
 //   lapProfile(spec)    a value lap by lap, each lap as wide as its distance (Workout)
 //
 // Charts made with the same chartGroup() share a selection: touching one marks the same day,
@@ -156,7 +157,7 @@ const selection = {
     ctx.restore();
   },
   afterDatasetsDraw(chart) {
-    const { mark, c, latest, points } = extraOf(chart);
+    const { mark, c, latest, points, noHairline } = extraOf(chart);
     const { ctx, chartArea: { top, bottom }, scales: { x, y } } = chart;
     const index = chart.$selected;
     ctx.save();
@@ -171,13 +172,15 @@ const selection = {
     }
     if (mark === 'line' || mark === 'point') {
       const at = mark === 'point' ? x.getPixelForValue(points[index].x) : x.getPixelForValue(index);
-      ctx.strokeStyle = c.muted;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(at, top);
-      ctx.lineTo(at, bottom);
-      ctx.stroke();
-      if (mark === 'point') ring(ctx, at, y.getPixelForValue(points[index].y), c.series, c.surface, 6);
+      if (!noHairline) {
+        ctx.strokeStyle = c.muted;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(at, top);
+        ctx.lineTo(at, bottom);
+        ctx.stroke();
+      }
+      if (mark === 'point') ring(ctx, at, y.getPixelForValue(points[index].y), points[index].colour || c.series, c.surface, 6);
       else {
         chart.data.datasets.forEach(dataset => {
           const value = dataset.data[index];
@@ -659,6 +662,109 @@ export function scatterTrend(spec) {
   const member = { spec, readout, chart: null };
   spec.group.members.add(member);
   mount(canvas, () => scatterSettings(spec), { status, member, failText: 'The line above still gives the latest value.' });
+  return figure;
+}
+
+// ── Runs on the zone grid ───────────────────────────────────────────────────
+
+const ZONE_COUNT = 6;
+
+// Behind the dots: a hairline at every zone edge, a quiet box where the pace zone and the
+// heart-rate zone are the same, and a few words in the two corners saying what it means to
+// sit off the boxes.
+const zoneBoxes = {
+  id: 'zoneBoxes',
+  beforeDatasetsDraw(chart) {
+    const { corners, c } = extraOf(chart);
+    if (!corners) return;
+    const { ctx, chartArea: { left, right, top, bottom }, scales: { x, y } } = chart;
+    const across = Array.from({ length: ZONE_COUNT + 1 }, (unused, edge) => x.getPixelForValue(edge));
+    const up = Array.from({ length: ZONE_COUNT + 1 }, (unused, edge) => y.getPixelForValue(edge));
+    ctx.save();
+    ctx.fillStyle = withAlpha(c.muted, 0.16);
+    for (let zone = 0; zone < ZONE_COUNT; zone += 1) {
+      ctx.fillRect(across[zone], up[zone + 1], across[zone + 1] - across[zone], up[zone] - up[zone + 1]);
+    }
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const at of across.slice(1)) { ctx.moveTo(Math.round(at) - 0.5, top); ctx.lineTo(Math.round(at) - 0.5, bottom); }
+    for (const at of up.slice(1)) { ctx.moveTo(left, Math.round(at) + 0.5); ctx.lineTo(right, Math.round(at) + 0.5); }
+    ctx.stroke();
+    ctx.font = `600 11px ${FONT}`;
+    ctx.fillStyle = c.muted;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillText(corners.above, left + 6, top + 6);
+    ctx.textBaseline = 'bottom';
+    ctx.textAlign = 'right';
+    ctx.fillText(corners.below, right - 6, bottom - 6);
+    ctx.restore();
+  },
+};
+
+function zoneGridSettings(spec) {
+  const c = colours(spec);
+  const colourOf = { road: cssColour('--sport-run'), trail: cssColour('--sport-trail') };
+  const points = spec.points.map(point => ({ ...point, colour: colourOf[point.kind] }));
+  const zoneAxis = title => ({
+    type: 'linear', min: 0, max: ZONE_COUNT,
+    grid: { display: false },
+    title: { display: true, text: title, color: c.muted, font: { size: 11 }, padding: 2 },
+    afterBuildTicks: scale => { scale.ticks = Array.from({ length: ZONE_COUNT }, (unused, zone) => ({ value: zone + 0.5 })); },
+    ticks: { color: c.muted, font: { size: 11 }, autoSkip: false, maxRotation: 0, callback: value => `Z${Math.floor(value) + 1}` },
+  });
+  const series = (kind, shape, radius) => ({
+    data: points.filter(point => point.kind === kind),
+    clip: false,   // a run at the very edge of the grid keeps its whole mark
+    pointStyle: shape, pointRadius: radius, pointHoverRadius: radius,
+    pointBackgroundColor: withAlpha(colourOf[kind], 0.5), pointBorderColor: colourOf[kind], pointBorderWidth: 1.5,
+  });
+  return {
+    extra: { c, mark: 'point', group: spec.group, points, noHairline: true, corners: { above: spec.aboveLabel, below: spec.belowLabel } },
+    config: {
+      type: 'scatter',
+      data: { datasets: [series('road', 'circle', 4.5), series('trail', 'triangle', 6)] },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        parsing: false,
+        events: TOUCH_EVENTS,
+        onHover(event, unused, chart) {
+          if (event.x === null || event.type === 'mouseout' || points.length === 0) return;
+          let nearest = 0;
+          let best = Infinity;
+          points.forEach((point, index) => {
+            const dx = chart.scales.x.getPixelForValue(point.x) - event.x;
+            const dy = chart.scales.y.getPixelForValue(point.y) - event.y;
+            if (dx * dx + dy * dy < best) { best = dx * dx + dy * dy; nearest = index; }
+          });
+          spec.group.select(nearest);
+        },
+        layout: { padding: { top: 8, right: 8 } },
+        scales: {
+          x: { ...zoneAxis(spec.xTitle), border: { color: c.line } },
+          y: { ...zoneAxis(spec.yTitle), border: { display: false } },
+        },
+        plugins: quietPlugins,
+      },
+      plugins: [zoneBoxes, selection],
+    },
+  };
+}
+
+// zoneGrid(spec) → a <figure>: one dot per run on a six-by-six grid of zones, pace zone across
+// and heart-rate zone up, every zone the same size. A run whose two zones match sits in a
+// shaded box on the diagonal.
+//   spec: { points: [{ x, y, kind: 'road' | 'trail' }]   x and y from 0 to 6: the zone, less
+//                                                        one, plus how far through it
+//           xTitle, yTitle, aboveLabel, belowLabel, group, readout(pointIndex | null), summary }
+export function zoneGrid(spec) {
+  const { canvas, status, readout, figure } = frame(spec, { size: 'square' });
+  const member = { spec, readout, chart: null };
+  spec.group.members.add(member);
+  mount(canvas, () => zoneGridSettings(spec), { status, member, failText: 'The table below still has every run.' });
   return figure;
 }
 

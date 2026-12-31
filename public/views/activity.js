@@ -1,6 +1,6 @@
 // One workout: its figures, laps (charted to scale and as a table), one analysis that reads
-// hills, heart-rate drift, form and recovery together, and how it compares with similar past
-// workouts.
+// hills, heart-rate drift, form, zones and recovery together, and how it compares with
+// similar past workouts.
 //
 // The server sends metres, seconds and beats per minute; this screen shows miles or
 // kilometres to suit the device.
@@ -382,7 +382,7 @@ function hillsRead(hills) {
     clause = 'the route read as flat';
     text = `Effort pace (${effort}) and pace (${pace}) all but match: the route read as flat.`;
   }
-  return { clause, node: read('Hills', el('p', {}, text)) };
+  return { title: 'Hills', clause, node: read('Hills', el('p', {}, text)) };
 }
 
 function driftRead(drift, measure) {
@@ -408,6 +408,7 @@ function driftRead(drift, measure) {
       : `Power reads differently: ${amount} per heartbeat in the second half (${halves}). With the two apart, treat this one as unclear.`;
   }
   return {
+    title: 'Heart-rate drift',
     clause,
     node: read('Heart-rate drift',
       el('p', {}, el('strong', { className: 'read-figure' }, `${drift.pct > 0 ? '+' : (drift.pct < 0 ? '−' : '')}${size(drift.pct)}%`), ` ${text}`),
@@ -448,6 +449,7 @@ function formRead(form) {
   };
   const arrow = (first, second, format) => `${format(first)} → ${format(second)}`;
   return {
+    title: 'Form',
     clause,
     node: read('Form',
       el('p', {}, text),
@@ -477,6 +479,7 @@ function recoveryRead(recovery, activity) {
     summary: `Heart rate for ${samples.length} seconds after the workout was stopped, from ${recovery.startHr} beats per minute. The list above has the readings at one and two minutes.`,
   });
   return {
+    title: 'Recovery',
     clause: `heart rate came down ${recovery.dropOne} bpm in the first minute`,
     node: read('Recovery',
       el('p', {}, text),
@@ -490,9 +493,93 @@ function recoveryRead(recovery, activity) {
   };
 }
 
+// Whether the pace zone and the heart-rate zone agreed, lap by lap.
+const share = value => `${Math.round(value * 100)}%`;
+function zonesRead(zones, activity) {
+  if (!zones) return null;
+  const texts = {
+    agree: ['pace and heart-rate zones agreed',
+      `Pace and heart rate agreed: both sat in the same zone for ${share(zones.sameShare)} of the run.`],
+    pace_higher: ['pace read a zone above heart rate',
+      `Your pace read a zone or more above your heart rate for ${share(zones.paceHigherShare)} of the run.`],
+    hr_higher: ['heart rate read a zone above pace',
+      `Your heart rate read a zone or more above your pace for ${share(zones.hrHigherShare)} of the run.`],
+    mixed: ['pace and heart-rate zones only partly agreed',
+      `Pace and heart rate only partly agreed: ${[
+        zones.sameShare > 0 && `the same zone for ${share(zones.sameShare)} of the run`,
+        zones.paceHigherShare > 0 && `pace higher for ${share(zones.paceHigherShare)}`,
+        zones.hrHigherShare > 0 && `heart rate higher for ${share(zones.hrHigherShare)}`,
+      ].filter(Boolean).join(', ')}.`],
+  };
+  const meaning = {
+    pace_higher: 'The pace was easier on your heart than Coros expects. On one run that can be a cool day or fresh legs; '
+      + 'if it keeps happening, a threshold in Coros is out of date.',
+    hr_higher: 'Your heart worked harder than the pace suggests. Heat, tiredness, rough ground and stops all do that on one run; '
+      + 'if it keeps happening, a threshold in Coros is out of date.',
+  }[zones.verdict];
+  const [clause, text] = texts[zones.verdict];
+
+  // Only the stretch of zones the run touched is drawn.
+  const used = zones.zones.filter(zone => zone.paceS > 0 || zone.hrS > 0).map(zone => zone.n);
+  const shown = zones.zones.filter(zone => zone.n >= Math.min(...used) && zone.n <= Math.max(...used));
+  const longest = Math.max(...shown.map(zone => Math.max(zone.paceS, zone.hrS)));
+  const bar = (kind, seconds) => el('span', { className: `zone-bar ${kind}` },
+    el('span', { className: 'zone-track', ariaHidden: 'true' }, seconds > 0
+      && el('span', { className: `zone-fill ${kind === 'pace' ? `sport-${activity.sport}` : ''}`.trim(), style: `width: ${(seconds / longest) * 100}%` })),
+    el('span', { className: 'zone-time' }, el('span', { className: 'visually-hidden' }, kind === 'pace' ? 'by pace ' : 'by heart rate '),
+      seconds > 0 ? formatClock(seconds) : '–'));
+  const bars = el('ul', { className: 'zone-bars' }, shown.map(zone => el('li', {},
+    el('strong', { className: 'zone-name' }, `Z${zone.n}`, el('span', { className: 'visually-hidden' }, ` ${zone.name}`)),
+    el('span', { className: 'zone-pair' }, bar('pace', zone.paceS), bar('hr', zone.hrS)))));
+
+  const clock = speedMps => formatClock(paceSeconds(speedMps));
+  const { paceStarts, hrStarts } = zones;
+  const paceRange = n => {
+    if (n === 1) return `slower than ${clock(paceStarts[0])}`;
+    if (n === 6) return `${clock(paceStarts[4])} or faster`;
+    return `${clock(paceStarts[n - 2])}–${clock(paceStarts[n - 1])}`;
+  };
+  const hrRange = n => {
+    if (n === 1) return `under ${hrStarts[0]}`;
+    if (n === 6) return `${hrStarts[4]} and up`;
+    return `${hrStarts[n - 2]}–${hrStarts[n - 1] - 1}`;
+  };
+  const edges = el('details', {},
+    el('summary', {}, 'The zones used'),
+    el('p', { className: 'muted small' },
+      `Worked out the way the Coros app does, from the thresholds Coros sent on ${formatDay(zones.thresholds.day, { month: 'short', day: 'numeric', year: 'numeric' })}: `
+      + `${formatPace(zones.thresholds.speedMps)} and ${Math.round(zones.thresholds.hr)} bpm. `
+      + 'The paces can sit a second or two from the app\'s through rounding.'),
+    el('div', { className: 'table-scroll' },
+      el('table', { className: 'laps' },
+        el('thead', {}, el('tr', {},
+          el('th', { scope: 'col' }, 'Zone'), el('th', { scope: 'col' }, `Pace /${distanceUnit}`), el('th', { scope: 'col' }, 'Heart rate'))),
+        el('tbody', {}, zones.zones.map(zone => el('tr', {},
+          el('th', { scope: 'row' }, `Z${zone.n}`, el('span', { className: 'muted zone-label' }, zone.name)),
+          el('td', {}, paceRange(zone.n)), el('td', {}, hrRange(zone.n))))))));
+
+  return {
+    title: 'Zones',
+    clause,
+    node: read('Zones',
+      el('p', {}, text),
+      meaning && el('p', {}, meaning, ' ', el('a', { href: '#/insights' }, 'See your recent runs on Insights ›')),
+      el('ul', { className: 'legend' },
+        keyItem('key-swatch', 'Time by effort pace', `sport-${activity.sport}`),
+        keyItem('key-swatch key-ink-fill', 'Time by heart rate')),
+      bars,
+      el('p', { className: 'muted small' },
+        'Each lap is placed whole in a zone, by its effort pace and by its average heart rate. Coros sends nothing finer, '
+        + 'so this is coarser than the second-by-second zones in its app, and the opening minutes read low on heart rate while it catches up.'),
+      edges),
+  };
+}
+
 function analysisCard({ analysis, activity }, measure, moving) {
-  const reads = [hillsRead(analysis.hills), driftRead(analysis.drift, measure), formRead(analysis.form), recoveryRead(analysis.recovery, activity)]
-    .filter(Boolean);
+  const reads = [
+    hillsRead(analysis.hills), driftRead(analysis.drift, measure), formRead(analysis.form),
+    zonesRead(analysis.zones, activity), recoveryRead(analysis.recovery, activity),
+  ].filter(Boolean);
   if (reads.length === 0) {
     if (!moving) return null;
     return el('section', { className: 'card stack' },
@@ -502,7 +589,7 @@ function analysisCard({ analysis, activity }, measure, moving) {
   if (reads.length === 1) {
     const [only] = reads;
     only.node.querySelector('h3').remove();
-    return el('section', { className: 'card stack' }, el('h2', {}, analysis.recovery ? 'Recovery' : (analysis.hills ? 'Hills' : 'Heart-rate drift')), only.node);
+    return el('section', { className: 'card stack' }, el('h2', {}, only.title), only.node);
   }
   // The opening line: each read in a few words, a sentence apiece.
   const opening = reads.map(entry => `${entry.clause[0].toUpperCase()}${entry.clause.slice(1)}.`).join(' ');

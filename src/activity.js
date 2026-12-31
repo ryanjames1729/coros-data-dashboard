@@ -11,6 +11,7 @@ import { sportGroup } from '../config/sports.js';
 import { readText, parseActivitySummary, parseLapData, parseActivityDetail } from './coros/parsers.js';
 import { summaryPatch, isResponseProblem } from './sync.js';
 import { analyse, heartRateDrift, MIN_LAPS_FOR_DRIFT } from './analysis.js';
+import { zoneRead, TRAIL_RUN } from './zones.js';
 
 export { heartRateDrift, MIN_LAPS_FOR_DRIFT };
 
@@ -258,13 +259,16 @@ const metres = text => {
   return match ? Number(match[1]) : null;
 };
 
-export function buildActivity(row, { lapData = null, rows = [], summaries = new Map() } = {}) {
+export function buildActivity(row, { lapData = null, rows = [], summaries = new Map(), thresholds = null } = {}) {
   const { laps, maxHr } = lapData ? readLaps(lapData, row.distance_m) : { laps: [], maxHr: null };
   const summary = row.summary && typeof row.summary === 'object' ? row.summary : {};
   const climbs = lapData && sportGroup(row.sport_type) === 'climb' ? readClimbs(lapData) : null;
   // Laps of a climb or a strength session are not stretches of a route, so only the recovery
   // reading is read for those.
   const analysis = analyse(lapData && !climbs ? laps : [], { recovery: row.recovery });
+  // Zones are for runs: a hike's effort pace sits below every running zone.
+  const runs = sportGroup(row.sport_type) === 'run' || row.sport_type === TRAIL_RUN;
+  analysis.zones = runs && lapData ? zoneRead(laps, thresholds) : null;
   const figures = runFigures(summary);
   return {
     activity: {

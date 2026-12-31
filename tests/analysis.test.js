@@ -336,16 +336,29 @@ test('the workout address gives a run its analysis and compares it by effort pac
   assert.ok(run.analysis.recovery.dropOne > 0);
   assert.ok(run.activity.effortSpeedMps > 0);
   if (run.similar.items.length > 0) assert.ok(run.similar.comparison.usualEffortSpeedMps > 0);
+  // Zones, from the thresholds the made-up account sends: 168 bpm and 4:20 per kilometre.
+  const { zones } = run.analysis;
+  assert.deepEqual(zones.hrStarts, [134, 152, 161, 172, 179]);
+  assert.equal(zones.thresholds.hr, 168);
+  assert.equal(Math.round(1000 / zones.thresholds.speedMps), 260);
+  assert.equal(zones.zones.length, 6);
+  const lapSeconds = run.laps.reduce((sum, entry) => sum + entry.timeS, 0);
+  assert.equal(zones.zones.reduce((sum, zone) => sum + zone.paceS, 0), Math.round(lapSeconds));
+  assert.equal(zones.zones.reduce((sum, zone) => sum + zone.hrS, 0), Math.round(lapSeconds));
+  assert.ok(['agree', 'pace_higher', 'hr_higher', 'mixed'].includes(zones.verdict));
+  assert.equal(Math.round((zones.sameShare + zones.paceHigherShare + zones.hrHigherShare) * 100), 100);
 
   const hike = await page([...db.activities.values()].find(a => a.sport_type === 104 && a.distance_m > 4000 && a.summary_at).label_id);
   assert.equal(hike.analysis.form.ground, null, 'no ground time was sent, so none is shown');
+  assert.equal(hike.analysis.zones, null, 'a hike is not judged by pace zone');
   assert.ok(hike.analysis.form.stride);
 
   const ride = await page([...db.activities.values()].find(a => a.sport_type === 200 && a.distance_m > 4000 && a.summary_at).label_id);
   assert.deepEqual([ride.analysis.hills, ride.analysis.form], [null, null]);
   assert.equal(ride.analysis.drift.basis, 'actual');
   assert.ok(ride.analysis.recovery);
+  assert.equal(ride.analysis.zones, null);
 
   const strength = await page([...db.activities.values()].find(a => a.sport_type === 402 && a.summary_at).label_id);
-  assert.deepEqual(strength.analysis, { hills: null, drift: { pct: null, reason: 'no_laps' }, form: null, recovery: null });
+  assert.deepEqual(strength.analysis, { hills: null, drift: { pct: null, reason: 'no_laps' }, form: null, recovery: null, zones: null });
 });

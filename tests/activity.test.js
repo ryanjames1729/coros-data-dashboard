@@ -317,7 +317,7 @@ test('laps are fetched the first time a workout is opened, then kept', async () 
 test('a workout the sync has not summarised yet gets its summary on opening', async () => {
   const { db, client } = await filled();
   const waiting = [...db.activities.values()][0];
-  Object.assign(waiting, { summary_at: null, training_load: null, summary: null });   // as if the sync had not reached it
+  Object.assign(waiting, { summary_at: null, training_load: null, summary: null, detail_at: null, recovery: null });   // as if the sync had not reached it
   const reader = createActivityReader({ client, db });
   const found = await reader.load(waiting.label_id);
   assert.deepEqual(client.calls.map(call => call.name), ['queryActivitySummary', 'queryActivityLapData', 'queryActivityDetail']);
@@ -328,6 +328,7 @@ test('a workout the sync has not summarised yet gets its summary on opening', as
 test('when Coros cannot answer, the stored workout is still shown and Coros is left alone for an hour', async () => {
   const { account, db, client } = await filled();
   const target = [...db.activities.values()].find(a => a.summary_at);
+  Object.assign(target, { detail_at: null, recovery: null });   // the sync has not asked for its recovery reading
   let time = 1_000_000;
   const reader = createActivityReader({ client, db, now: () => time });
 
@@ -371,6 +372,7 @@ test('without somewhere to keep laps, the workout is shown and Coros is not aske
 test('two requests for the same workout share one fetch', async () => {
   const { db, client } = await filled();
   const target = [...db.activities.values()].find(a => a.summary_at);
+  Object.assign(target, { detail_at: null, recovery: null });
   const reader = createActivityReader({ client, db });
   await Promise.all([reader.load(target.label_id), reader.load(target.label_id)]);
   assert.deepEqual(client.calls.map(call => call.name), ['queryActivityLapData', 'queryActivityDetail']);

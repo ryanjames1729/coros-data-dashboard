@@ -88,6 +88,7 @@ alter table activities enable row level security;
 -- none. detail_at says when Coros was asked, so each workout is asked about once.
 alter table activities add column if not exists recovery jsonb;
 alter table activities add column if not exists detail_at timestamptz;
+alter table activities add column if not exists detail_tries integer not null default 0;
 
 -- One row per day: health, sleep, overnight HRV, training load and recovery.
 create table if not exists daily_metrics (

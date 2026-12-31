@@ -4,10 +4,13 @@
 //   weeklyVolume   training time each week, split by sport
 //   ratioSeries    Coros's load ratio day by day
 //   efficiency     distance covered per heartbeat, workout by workout, for running and cycling
+//   recoveryTrend  how far heart rate fell in the minute after each run and ride
 //   loadResponse   the next morning's HRV and resting heart rate, grouped by how hard the day was
+//   (zoneFit, pace zone against heart-rate zone run by run, is in src/zones.js)
 
 import { SPORT_GROUPS, sportGroup } from '../config/sports.js';
 import { addDays, daysBetween, isDay, weekStart, normalRanges } from './metrics.js';
+import { zoneFit, TRAIL_RUN } from './zones.js';
 
 export const VOLUME_WEEKS = 53;
 export const INSIGHT_DAYS = 365;
@@ -97,44 +100,87 @@ export const EFFICIENCY_TREND_DAYS = 42;       // the trend is the median of thi
 export const EFFICIENCY_TREND_MIN = 3;         // …with at least this many workouts in them
 export const EFFICIENCY_COMPARE_DAYS = 84;     // "then" is this far before the latest workout
 
+// The middle of the last six weeks at each point, and that trend now against twelve weeks
+// earlier. `points` are in date order, each with a `value`.
+function trendOf(points, places = 3) {
+  const trend = points.map(point => {
+    const recent = points.filter(other => other.day <= point.day && daysBetween(other.day, point.day) < EFFICIENCY_TREND_DAYS);
+    return recent.length >= EFFICIENCY_TREND_MIN ? round(quantile(recent.map(other => other.value), 0.5), places) : null;
+  });
+  let change = null;
+  const last = points.length - 1;
+  if (last >= 0 && trend[last] !== null) {
+    const target = addDays(points[last].day, -EFFICIENCY_COMPARE_DAYS);
+    let then = -1;
+    for (let index = 0; index < points.length; index += 1) if (points[index].day <= target && trend[index] !== null) then = index;
+    if (then >= 0 && daysBetween(points[then].day, target) <= EFFICIENCY_TREND_DAYS) {
+      change = {
+        now: trend[last], then: trend[then], thenDay: points[then].day,
+        pct: round(((trend[last] - trend[then]) / trend[then]) * 100, 1),
+      };
+    }
+  }
+  return { trend, change };
+}
+
+const inOrder = (a, b) => (a.local_date === b.local_date ? (a.start_ts || 0) - (b.start_ts || 0) : (a.local_date < b.local_date ? -1 : 1));
+const inPeriod = (row, from, today) => isDay(row.local_date) && row.local_date >= from && row.local_date <= today;
+const groupName = key => SPORT_GROUPS.find(group => group.key === key).name;
+
+// Running is worked out from effort pace (row.effort_speed_mps, Coros's pace with the hills
+// taken out) wherever Coros sent one, so a hilly run and a flat one compare. That also lets
+// trail runs join the running series; a trail run without an effort pace is left out, and a
+// road run without one falls back to its real pace. Each point says which was used.
 export function efficiency(rows, { today, days = INSIGHT_DAYS } = {}) {
   const from = addDays(today, -(days - 1));
   return EFFICIENCY_SPORTS.map(key => {
+    const belongs = row => sportGroup(row.sport_type) === key
+      || (key === 'run' && row.sport_type === TRAIL_RUN && positive(row.effort_speed_mps) !== null);
     const points = rows
-      .filter(row => sportGroup(row.sport_type) === key && isDay(row.local_date) && row.local_date >= from && row.local_date <= today)
+      .filter(row => belongs(row) && inPeriod(row, from, today))
       .filter(row => positive(row.distance_m) && positive(row.avg_hr) && positive(row.duration_s) >= EFFICIENCY_MIN_S)
-      .sort((a, b) => (a.local_date === b.local_date ? (a.start_ts || 0) - (b.start_ts || 0) : (a.local_date < b.local_date ? -1 : 1)))
+      .sort(inOrder)
+      .map(row => {
+        const byEffort = key === 'run' && positive(row.effort_speed_mps) !== null;
+        const speedMps = byEffort ? row.effort_speed_mps : row.distance_m / row.duration_s;
+        return {
+          id: row.label_id,
+          day: row.local_date,
+          value: round((speedMps * 60) / row.avg_hr, 3),   // metres per heartbeat
+          speedMps: round(speedMps, 3),
+          avgHr: row.avg_hr,
+          durationS: row.duration_s,
+          effort: byEffort,
+          trail: row.sport_type === TRAIL_RUN,
+        };
+      });
+    return { key, name: groupName(key), points, ...trendOf(points) };
+  });
+}
+
+// ── Heart-rate recovery, workout by workout ─────────────────────────────────
+//
+// How far heart rate fell in the first minute after a run or ride was stopped
+// (row.recovery, read from Coros's activity detail). The same sports and the same six-week
+// middle as efficiency. A faster fall generally goes with better fitness and a fresher body;
+// it also depends on how hard the last minutes were, so the trend says more than one workout.
+export function recoveryTrend(rows, { today, days = INSIGHT_DAYS } = {}) {
+  const from = addDays(today, -(days - 1));
+  return EFFICIENCY_SPORTS.map(key => {
+    const belongs = row => sportGroup(row.sport_type) === key || (key === 'run' && row.sport_type === TRAIL_RUN);
+    const points = rows
+      .filter(row => belongs(row) && inPeriod(row, from, today))
+      .filter(row => row.recovery && positive(row.recovery.startHr) && positive(row.recovery.oneMinHr))
+      .sort(inOrder)
       .map(row => ({
         id: row.label_id,
         day: row.local_date,
-        value: round(row.distance_m / (row.avg_hr * (row.duration_s / 60)), 3),   // metres per heartbeat
-        speedMps: round(row.distance_m / row.duration_s, 3),
-        avgHr: row.avg_hr,
-        durationS: row.duration_s,
+        value: row.recovery.startHr - row.recovery.oneMinHr,   // beats per minute
+        startHr: row.recovery.startHr,
+        twoMin: positive(row.recovery.twoMinHr) ? row.recovery.startHr - row.recovery.twoMinHr : null,
+        trail: row.sport_type === TRAIL_RUN,
       }));
-
-    const trend = points.map(point => {
-      const recent = points.filter(other => other.day <= point.day && daysBetween(other.day, point.day) < EFFICIENCY_TREND_DAYS);
-      return recent.length >= EFFICIENCY_TREND_MIN ? round(quantile(recent.map(other => other.value), 0.5), 3) : null;
-    });
-
-    // The trend now against the trend about twelve weeks earlier.
-    let change = null;
-    const last = points.length - 1;
-    if (last >= 0 && trend[last] !== null) {
-      const target = addDays(points[last].day, -EFFICIENCY_COMPARE_DAYS);
-      let then = -1;
-      for (let index = 0; index < points.length; index += 1) if (points[index].day <= target && trend[index] !== null) then = index;
-      if (then >= 0 && daysBetween(points[then].day, target) <= EFFICIENCY_TREND_DAYS) {
-        change = {
-          now: trend[last], then: trend[then], thenDay: points[then].day,
-          pct: round(((trend[last] - trend[then]) / trend[then]) * 100, 1),
-        };
-      }
-    }
-
-    const name = SPORT_GROUPS.find(group => group.key === key).name;
-    return { key, name, points, trend, change };
+    return { key, name: groupName(key), points, ...trendOf(points, 0) };
   });
 }
 
@@ -228,6 +274,8 @@ export function loadResponse(rows, dailyRows, { today } = {}) {
 
 // ── What the Insights screen asks for ───────────────────────────────────────
 
+// `activities` may carry effort_speed_mps and recovery (see /api/insights in server.js);
+// without them the effort-based views simply have nothing to show.
 export function buildInsights({ activities, daily, today }) {
   const volume = weeklyVolume(activities, { today });
   return {
@@ -236,6 +284,8 @@ export function buildInsights({ activities, daily, today }) {
     sports: SPORT_GROUPS.map(({ key, name }) => ({ key, name })),
     volume,
     efficiency: efficiency(activities, { today }),
+    zoneFit: zoneFit(activities, daily, { today, from: addDays(today, -(INSIGHT_DAYS - 1)) }),
+    recovery: recoveryTrend(activities, { today }),
     response: loadResponse(activities, daily, { today }),
   };
 }

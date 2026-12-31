@@ -21,6 +21,11 @@
 //   getLaps(id) / saveLaps(id, data)   an activity's lap response, kept whole
 //   saveActivityDetail(id, { recovery })   the recovery heart rate after a workout (null: none)
 //   getSummaries(ids)            [{ label_id, summary }] for those activities
+//   listSummaries({ from, sportTypes })  [{ label_id, summary }] for those sports from that day on
+//   listRecoveries({ from })     [{ label_id, recovery }] for activities with a recovery reading
+//   activitiesNeedingDetail(n, from)  newest activities from that day on not yet asked about
+//   noteDetailFailure(id)        counts a failed attempt, so one bad answer is not asked for ever
+//   (the last three answer with nothing while the database lacks the recovery columns)
 //   upsertDaily(rows)            add or refresh per-day values; only the given columns change
 //   listDaily({ from })          stored per-day values from that day on, oldest first
 //   stats()                      counts for the Settings screen
@@ -94,6 +99,10 @@ export function createUnavailableDb(message) {
     saveLaps: fail,
     saveActivityDetail: fail,
     getSummaries: fail,
+    listSummaries: fail,
+    listRecoveries: fail,
+    activitiesNeedingDetail: fail,
+    noteDetailFailure: fail,
     upsertDaily: fail,
     listDaily: fail,
     stats: fail,
@@ -149,7 +158,7 @@ export function createMemoryDb() {
       let added = 0;
       for (const row of rows) {
         if (!activities.has(row.label_id)) added += 1;
-        activities.set(row.label_id, { summary_tries: 0, summary_at: null, recovery: null, detail_at: null, ...activities.get(row.label_id), ...row });
+        activities.set(row.label_id, { summary_tries: 0, summary_at: null, recovery: null, detail_at: null, detail_tries: 0, ...activities.get(row.label_id), ...row });
       }
       return { added };
     },
@@ -201,6 +210,25 @@ export function createMemoryDb() {
       return ids.filter(id => activities.has(id))
         .map(id => ({ label_id: id, summary: structuredClone(activities.get(id).summary ?? null) }));
     },
+    async listSummaries({ from = '0000-00-00', sportTypes }) {
+      return [...activities.values()]
+        .filter(row => row.local_date >= from && sportTypes.includes(row.sport_type) && row.summary)
+        .map(row => ({ label_id: row.label_id, summary: structuredClone(row.summary) }));
+    },
+    async listRecoveries({ from = '0000-00-00' } = {}) {
+      return [...activities.values()].filter(row => row.local_date >= from && row.recovery)
+        .map(row => ({ label_id: row.label_id, recovery: structuredClone(row.recovery) }));
+    },
+    async activitiesNeedingDetail(limit, from) {
+      return [...activities.values()]
+        .filter(row => !row.detail_at && row.detail_tries < MAX_DETAIL_TRIES && row.local_date >= from)
+        .sort(newestFirst).slice(0, limit)
+        .map(({ label_id, sport_type }) => ({ label_id, sport_type }));
+    },
+    async noteDetailFailure(labelId) {
+      const row = activities.get(labelId);
+      if (row) row.detail_tries += 1;
+    },
 
     async upsertDaily(rows) {
       for (const row of rows) daily.set(row.day, { ...daily.get(row.day), ...row });
@@ -218,6 +246,8 @@ export function createMemoryDb() {
 
 // An activity's summary is asked for at most this many times before it is left alone.
 export const MAX_SUMMARY_TRIES = 3;
+export const MAX_DETAIL_TRIES = 3;
+const MISSING_COLUMN = ['42703', 'PGRST204'];   // Postgres's and the API's codes for "no such column"
 
 const newestFirst = (a, b) => (a.local_date === b.local_date
   ? (b.start_ts || 0) - (a.start_ts || 0)
@@ -412,10 +442,41 @@ export function createSupabaseDb(client) {
       if (safeIds.length === 0) return [];
       return done(await client.from('activities').select('label_id, summary').in('label_id', safeIds), 'read activity summaries');
     },
+    async listSummaries({ from = '0001-01-01', sportTypes }) {
+      return everyRow('activities', 'label_id, summary', ['local_date', 'label_id'],
+        query => query.gte('local_date', from).in('sport_type', sportTypes).not('summary', 'is', null));
+    },
+    // The next three use the recovery columns. A database that has not had them added yet
+    // answers "no such column"; that is read as "nothing yet", never as a failure.
+    async listRecoveries({ from = '0001-01-01' } = {}) {
+      const rows = [];
+      for (let start = 0; ; start += 1000) {
+        const { data, error } = await client.from('activities').select('label_id, recovery')
+          .gte('local_date', from).not('recovery', 'is', null).order('local_date').order('label_id').range(start, start + 999);
+        if (error && MISSING_COLUMN.includes(error.code)) return [];
+        done({ data, error }, 'read recovery readings');
+        rows.push(...data);
+        if (data.length < 1000) return rows;
+      }
+    },
+    async activitiesNeedingDetail(limit, from) {
+      const { data, error } = await client.from('activities').select('label_id, sport_type')
+        .is('detail_at', null).lt('detail_tries', MAX_DETAIL_TRIES).gte('local_date', from)
+        .order('local_date', { ascending: false }).order('start_ts', { ascending: false }).limit(limit);
+      if (error && MISSING_COLUMN.includes(error.code)) return [];
+      return done({ data, error }, 'read activities');
+    },
+    async noteDetailFailure(labelId) {
+      const { data, error } = await client.from('activities').select('detail_tries').eq('label_id', labelId).maybeSingle();
+      if (error && MISSING_COLUMN.includes(error.code)) return;
+      const row = done({ data, error }, 'read an activity');
+      if (!row) return;
+      done(await client.from('activities').update({ detail_tries: row.detail_tries + 1 }).eq('label_id', labelId), 'save an activity');
+    },
 
     async listDaily({ from = '0001-01-01' } = {}) {
       return everyRow('daily_metrics',
-        'day, hrv_avg, test_rhr, sleep_asleep_min, sleep_total_min, stress_avg, load_7d, load_6w, load_ratio',
+        'day, hrv_avg, test_rhr, sleep_asleep_min, sleep_total_min, stress_avg, load_7d, load_6w, load_ratio, threshold_hr, threshold_pace_s',
         ['day'], query => query.gte('day', from));
     },
 

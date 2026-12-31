@@ -16,7 +16,7 @@ himself, and the build stops after each for his go-ahead.
 - [x] M8 Hardening and handover
 - [x] M9 Chart upgrade (asked for by Ryan on 2026-12-31), then the Phase 4 review
 - [x] M10 Run and ride analysis on the workout page (approved 2026-12-31; built and tested with made-up data and checked privately against Ryan's two run files; Ryan to run acceptance check 9)
-- [ ] M11 Zones, and comparisons across runs (approved 2026-12-31)
+- [x] M11 Zones, and comparisons across runs (approved 2026-12-31; built and tested with made-up data and checked privately against Ryan's two run files and two zone screenshots; Ryan to run acceptance checks 10 and 11)
 
 ## How it fits together
 
@@ -457,6 +457,18 @@ that reads them together, the way heart-rate drift does.
   same browser run as M10. Zone edges checked privately against Ryan's two Coros
   screenshots. Then Ryan runs acceptance checks 10 and 11.
 - **Routing:** sonnet, medium effort, main thread
+- **As built (2026-12-31):** 19 files against about 14 planned (the extra ones are tests and
+  the schema). 270 tests pass. On Ryan's two runs the heart-rate zone edges match his Coros
+  screenshot exactly, the road run reads as "agree" and the trail run as heart rate higher,
+  which is what the laps show. Differences from the plan as written:
+  - The zone grid on Insights gives every zone the same size, so the six "same zone" boxes
+    sit on a true diagonal. Drawn to the real percentages, zones 2 to 5 were too narrow to
+    read on a phone.
+  - "Lately" is the last 10 runs of a kind, and needs 3 before it says which way they lean.
+  - Recovery readings: the sync asks for up to 5 per run, tries a failing one 3 times, and
+    needs one more new column (`detail_tries`), so `supabase/schema.sql` is run once more.
+  - Found on the way: the real database did not send the thresholds with the daily rows, so
+    zones would have been empty on the deployed app. Fixed, with a test of what is asked for.
 - **Then a second review:** one reviewer on opus with fresh context, given SCOPE.md and the
   diff of M10 and M11 only.
 

@@ -3,7 +3,8 @@
 // One run does, in this order, until its call budget is used up:
 //   1. Recent days   the last week of activities, and the last few days of health, sleep,
 //                    overnight HRV, training load and recovery.
-//   2. New activities' summaries (training load, climb).
+//   2. New activities' summaries (training load, climb), then the recovery heart rate of a
+//      few recent workouts that have not been asked about yet.
 //   3. History       the twelve months before the first sync, one week at a time, newest
 //                    first. Progress is saved after every week, so a run that stops early
 //                    carries on from the same place next time.
@@ -15,7 +16,7 @@
 
 import { CorosToolError } from './coros/client.js';
 import {
-  ParseError, readText, parseSportRecords, parseActivitySummary, parseDailyHealth,
+  ParseError, readText, parseSportRecords, parseActivitySummary, parseActivityDetail, parseDailyHealth,
   parseSleepOverview, parseSleepHrv, parseEvoLabHistory, parseRecoveryHistory,
 } from './coros/parsers.js';
 
@@ -30,6 +31,8 @@ export const PARSER_VERSION = 1;         // raise after fixing a parser, to retr
 const MAX_PROBLEM_TRIES = 5;
 const PROBLEM_RETRIES_PER_RUN = 2;
 const NEW_SUMMARIES_FIRST = 5;
+export const RECOVERIES_PER_RUN = 5;     // recovery readings asked for per run…
+export const RECOVERY_DAYS = 90;         // …for workouts this recent, newest first
 
 // ── Dates ───────────────────────────────────────────────────────────────────
 
@@ -146,6 +149,7 @@ export async function runSync({
     activitiesAdded: 0,
     activitiesRemoved: 0,
     summaries: 0,
+    recoveries: 0,
     weeksLoaded: 0,
     warnings: [],
     error: null,
@@ -289,6 +293,22 @@ export async function runSync({
 
       progress('Reading activity summaries');
       await fetchSummaries(NEW_SUMMARIES_FIRST);
+
+      // Recovery heart rate, for the trend on Insights. A workout page asks for its own the
+      // first time it is opened; this fills in the rest of the last few months, a few per
+      // run. A workout Coros has no reading for is marked as asked and left alone.
+      progress('Reading recovery heart rates');
+      const unasked = await db.activitiesNeedingDetail(Math.min(RECOVERIES_PER_RUN, left()), addDays(today, -RECOVERY_DAYS));
+      for (const { label_id: labelId, sport_type: sportType } of unasked) {
+        try {
+          const detail = parseActivityDetail(await call('queryActivityDetail', { labelId, sportType }));
+          await db.saveActivityDetail(labelId, { recovery: detail.recovery });
+          run.recoveries += 1;
+        } catch (err) {
+          if (!isResponseProblem(err)) throw err;
+          await db.noteDetailFailure(labelId);
+        }
+      }
 
       // ── 3. History, one week at a time ──────────────────────────────────
       const retryable = state.problems.filter(problem => problem.tries < MAX_PROBLEM_TRIES)

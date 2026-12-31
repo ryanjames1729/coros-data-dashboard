@@ -586,3 +586,20 @@ th:first-child { text-align: left; }
 .analysis .read { padding-top: 14px; border-top: 1px solid var(--line); }
 .read h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .read-figure { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+
+/* Zones: time in each zone by pace and by heart rate, as paired bars. */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.zone-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.zone-bars li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 8px; align-items: center; }
+.zone-name { font-weight: 650; }
+.zone-label { display: block; font-size: 0.75rem; font-weight: 400; white-space: normal; max-width: 6.5rem; }
+.zone-pair { display: grid; gap: 2px; }
+.zone-bar { display: grid; grid-template-columns: minmax(0, 1fr) 52px; gap: 8px; align-items: center; }
+.zone-track { display: block; height: 10px; border-left: 1px solid var(--muted); }
+.zone-fill { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--text); }
+.zone-fill[class*="sport-"] { background: var(--sport); }
+.zone-time { font-size: 0.8rem; text-align: right; font-variant-numeric: tabular-nums; }
+.key-ink-fill { background: var(--text); }
+.read a { color: var(--accent); font-weight: 600; text-decoration: none; }
+.chart-plot.square { height: 300px; max-width: 460px; }
+.key-tri { width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid var(--sport); }
