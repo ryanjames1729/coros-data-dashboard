@@ -8,24 +8,22 @@ Ideas that came up during the build and are not in [SCOPE.md](SCOPE.md). None of
   is active days of any sport.
 - **Different weekly targets for different periods.** A change to the target currently applies
   to every past week as well.
-- **More on the workout page from Coros's activity detail:** weather and recovery heart rate
-  after the session.
 - **Heart-rate drift from exact halves.** Drift is worked out from laps, sharing out the lap
   that crosses half-way. Coros can also answer for an exact time window, which would be more
   precise for workouts with few, long laps (at the cost of two more requests per workout).
 - **Pace and heart rate through a workout second by second,** not only by lap.
-- **A fuller run and ride analysis on the workout page** (asked for by Ryan on 2026-12-30,
-  after M5). Coros shows these as separate figures that are hard to read together; the aim is
-  to fold them into one analysis, the way heart-rate drift does:
-  - heart-rate recovery after the session;
-  - stride length, cadence, power and ground contact time;
-  - effort pace, so sessions at different elevations can be compared;
-  - a check on whether pace zones and heart-rate zones agree, for example a run that Coros
-    calls zone 3 by pace while the heart rate sat mostly in zones 1 and 2.
-
-  This extends must-have 3 in SCOPE.md, so it needs Ryan's go-ahead as its own milestone.
-  Before it can be planned: a real run's answers from Coros (the download link on a workout
-  page) to see which of these Coros sends, and in what form.
+- **More of what Coros sends for a run.** Left out of the run analysis (M10, M11) because
+  Ryan did not ask for them: stride ratio, stride height, form power, leg stiffness,
+  left/right balance, landing angle and ground reaction force.
+- **Weather beside the workout.** Coros sends temperature, humidity and wind with each
+  workout. Heat raises heart rate at the same pace, so it could explain some drift and some
+  slow days.
+- **Zone edges set by hand.** M11 works zones out from the thresholds Coros sends and the
+  percentage bands the Coros app shows. If Ryan changes the bands in the Coros app, the
+  dashboard would need its own setting to follow.
+- **Zones second by second.** M11 judges zones lap by lap, because that is what Coros sends.
+  Time in zone from the raw workout file would be finer.
+- **Power and cadence on rides.** Coros has the columns; they are empty without a sensor.
 
 ## A notice when one sport jumps
 

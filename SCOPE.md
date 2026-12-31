@@ -50,6 +50,25 @@ stored: an **Insights** tab (weekly training time by sport, distance per heartbe
 and cycling, and how HRV and resting heart rate answer the morning after hard days), the load
 ratio drawn behind the status, and lap charts drawn to scale. No new Coros requests.
 
+**Added after approval, at Ryan's request (2026-12-30, planned 2026-12-31):** a fuller run
+and ride analysis, built as milestones M10 and M11 in [PLAN.md](PLAN.md). It extends
+must-have 3. Coros shows effort pace, cadence, stride length, ground time, power, recovery
+heart rate and zones as separate figures; here they become one analysis on the workout page,
+read the way heart-rate drift already is:
+
+- **Hills:** effort pace beside actual pace, for the run and for each lap.
+- **Heart-rate drift corrected for hills,** with running power as a cross-check.
+- **Form:** whether cadence, stride length and ground time held through the run.
+- **Recovery:** how far heart rate fell one and two minutes after stopping, with the curve.
+- **Zones:** whether the pace zone and the heart-rate zone agree, lap by lap, using the zone
+  bands Coros shows and the thresholds Coros sends.
+- **Across runs,** on the Insights tab: running efficiency by effort pace, so hilly and flat
+  runs compare; pace against heart rate, each relative to threshold; and recovery over time.
+
+Each read appears only when Coros sends its numbers. Rides get drift and recovery; power and
+cadence would appear on rides if a sensor ever records them. It costs one more read-only
+request per workout (the recovery curve), asked once and kept.
+
 **Also built beyond the six must-haves.** The Phase 4 review listed these as outside the
 scope as written. Each was in the plan Ryan approved or was asked for during the build:
 
@@ -100,6 +119,16 @@ Ryan can run each of these himself on the deployed app.
    with training load alongside. Last night's sleep and HRV match the Coros app.
 8. On a phone-width screen there is no sideways scrolling and every screen is reachable with
    one thumb.
+9. Open a hilly run. One analysis card says what the hills cost, whether heart rate drifted,
+   whether form held and how fast heart rate came down. Effort pace, cadence, stride length
+   and power for the run and for each lap match the Coros app, and the one- and two-minute
+   recovery figures match Coros's recovery heart rate.
+10. On the same run, time in each zone by pace and by heart rate sits side by side, with a
+    sentence saying whether they agree. The zone edges match the Coros app's Heart Rate Zone
+    and Pace Zone screens.
+11. On Insights, a road run and a trail run at a similar effort sit near each other on the
+    running efficiency chart, and the pace-against-heart-rate chart shows on which runs the
+    two disagreed.
 
 ## Open risks
 

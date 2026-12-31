@@ -2,8 +2,9 @@
 
 Status: **approved by Ryan** on 2026-12-30. Scope is in [SCOPE.md](SCOPE.md).
 
-Eight milestones, and a ninth added at Ryan's request after M8. Each one ends with something
-Ryan can check himself, and the build stops after each for his go-ahead.
+Eight milestones, a ninth added at Ryan's request after M8, and two more (M10, M11) after the
+review for the fuller run and ride analysis. Each one ends with something Ryan can check
+himself, and the build stops after each for his go-ahead.
 
 - [x] M1 Skeleton, password, deployed (live on Render)
 - [x] M2 Coros sign-in and connection check (live sign-in confirmed by Ryan on 2026-12-30; sample pack received, 16 of 16 samples worked)
@@ -14,6 +15,8 @@ Ryan can check himself, and the build stops after each for his go-ahead.
 - [x] M7 Over-reaching status and email
 - [x] M8 Hardening and handover
 - [x] M9 Chart upgrade (asked for by Ryan on 2026-12-31), then the Phase 4 review
+- [ ] M10 Run and ride analysis on the workout page (waiting for Ryan's approval)
+- [ ] M11 Zones, and comparisons across runs (waiting for Ryan's approval)
 
 ## How it fits together
 
@@ -348,6 +351,96 @@ drawn from what M3 already stores. SCOPE.md notes it under must-haves 3, 4 and 5
 - **Routing:** fable, high effort, main thread (the session Ryan asked in)
 - **Then Phase 4:** one reviewer on opus with fresh context, given SCOPE.md and the diff only.
 
+### M10 Run and ride analysis on the workout page
+
+Planned on 2026-12-31, from two real run files Ryan downloaded (a road run and a trail run;
+they stay out of the repository). Asked for on 2026-12-30: Coros's separate figures "are
+clunky because they are separate and confuse me when reading them". The aim is one analysis
+that reads them together, the way heart-rate drift does.
+
+**What Coros sends, as seen in those files**
+
+| Asked for | Where it comes from | Notes |
+|---|---|---|
+| Effort pace | every lap, and the run's summary ("Adjusted Pace") | pace corrected for slope |
+| Cadence, stride length, power | every lap, and the run's summary | running power is the watch's estimate |
+| Ground time | every lap of the road run | missing from the trail run, so it shows only when sent |
+| Heart-rate recovery | the activity detail: start and end, one- and two-minute readings, and 120 one-second readings | sent for the ride as well |
+| Zones | not sent per workout | Coros sends threshold pace and threshold heart rate by day, already stored (M11) |
+| Power and cadence on rides | columns exist, empty | Ryan rides without a power meter |
+
+- **Files (about 15):** `src/analysis.js` (new), `tests/analysis.test.js` (new),
+  `src/coros/parsers.js`, `src/activity.js`, `src/db.js`, `supabase/schema.sql`, `server.js`,
+  `public/views/activity.js`, `public/charts.js`, `public/api.js`, `public/app.css`,
+  `tests/parsers.test.js`, `tests/activity.test.js`, `tests/fixtures/` (made-up run answers
+  in the real shapes), `README.md`
+- **Covers:**
+  - **One analysis card** on a run's page, in place of the drift card. A headline sentence,
+    then four reads, each a plain finding with its numbers:
+    1. **Hills.** Actual pace beside effort pace, and how much the route cost or gave back.
+    2. **Heart-rate drift, corrected for hills.** Runs use effort pace per heartbeat, first
+       half against second half, so a climb in the second half no longer looks like fading.
+       Power per heartbeat is given as a cross-check: the two agree, or the card says they
+       do not. Rides and hikes keep today's calculation.
+    3. **Form.** Cadence, stride length and ground time, first half against second half, and
+       whether a change went with a change in effort pace or against it. A change is only
+       called out past a starting threshold kept in one place in `src/analysis.js`.
+    4. **Recovery.** Heart rate at stop, the fall after one and two minutes, and the
+       120-second curve. Shown for any sport Coros sends it for.
+  - **Lap charts.** Effort pace drawn with actual pace on the pace chart (same unit, one
+    axis). Under pace and heart rate, a third to-scale chart with a chooser: cadence, stride
+    length, ground time or power. One touch still reads the lap on all of them. The lap
+    table gains the same columns.
+  - **Similar workouts** for runs compare by effort pace, so a hilly run is judged against
+    flat ones fairly. The figures come from summaries the sync already stores.
+  - **Recovery curve storage.** One more read-only request per workout
+    (`queryActivityDetail`, already on the allowlist), made the first time the workout is
+    opened and kept. Only the recovery readings are stored from it. Ryan runs one short
+    statement in Supabase to add the columns; until then the page works without the
+    recovery read.
+  - Every read appears only when its numbers were sent, so a run recorded without the chest
+    strap, or a ride, shows fewer reads and no empty boxes.
+- **Verified by:** tests for the parsers and every calculation, on made-up runs in the real
+  shapes (including a run with no ground time, a ride, and a workout with no recovery
+  reading). A browser run at phone width in light and dark, at 320 pixels and at desktop
+  width: no sideways scrolling, no console errors, the chooser and touch readouts work. The
+  figures checked privately against Ryan's two run files. Then Ryan runs acceptance check 9.
+- **Routing:** sonnet, medium effort, main thread
+
+### M11 Zones, and comparisons across runs
+
+- **Files (about 14):** `src/zones.js` (new), `tests/zones.test.js` (new), `src/activity.js`,
+  `src/insights.js`, `src/sync.js`, `src/db.js`, `server.js`, `public/views/activity.js`,
+  `public/views/insights.js`, `public/charts.js`, `public/app.css`,
+  `tests/insights.test.js`, `tests/sync.test.js`, `README.md`
+- **Covers:**
+  - **Zones worked out the way the Coros app does.** Six zones from the threshold heart
+    rate and threshold pace Coros sends (the latest on or before the day of the run), using
+    the percentage bands on the Coros app's Heart Rate Zone (lactate threshold) and Pace
+    Zone screens. The edges are shown on the page so they can be checked against the app.
+  - **A fifth read on the run's analysis card: do the zones agree?** Each lap is placed in a
+    pace zone by its effort pace and in a heart-rate zone by its average heart rate. Time in
+    each zone by pace and by heart rate sits side by side, with a sentence such as "pace
+    read one zone higher than heart rate for most of this run". Judged lap by lap, because
+    that is what Coros sends; the card says so.
+  - **Insights, running efficiency by effort pace.** The distance-per-heartbeat chart for
+    running uses effort pace, and includes trail runs, so hilly and flat runs compare.
+  - **Insights, pace against heart rate.** One dot per run: effort pace and average heart
+    rate, each as a share of that day's threshold, over the zone grid. Runs where the two
+    agree sit on the diagonal. Road and trail are marked apart, because footing costs heart
+    rate that effort pace does not see. A sentence says which way they have leaned lately.
+  - **Insights, recovery over time.** The one-minute fall in heart rate after runs and rides,
+    workout by workout. For this the hourly sync asks Coros for the recovery reading of new
+    workouts, and works back through the last 90 days a few at a time, inside the existing
+    limit on requests per run.
+- **Verified by:** tests for the zone edges (against made-up thresholds), the zone read, the
+  three Insights calculations and the sync's extra requests staying inside its limit. The
+  same browser run as M10. Zone edges checked privately against Ryan's two Coros
+  screenshots. Then Ryan runs acceptance checks 10 and 11.
+- **Routing:** sonnet, medium effort, main thread
+- **Then a second review:** one reviewer on opus with fresh context, given SCOPE.md and the
+  diff of M10 and M11 only.
+
 ## Phase 4 review (2026-12-31)
 
 One reviewer with fresh context read SCOPE.md and the whole build as a single diff. It found
@@ -398,3 +491,11 @@ Each has a default the build will follow unless Ryan says otherwise.
    under M4 to M6.
 3. **Starting thresholds** in M7. They are a first guess, to be checked against his own year
    in the replay.
+4. **Zone check, lap by lap** (M11). Coros does not send time in zone, so each lap counts
+   whole towards one pace zone and one heart-rate zone. Finer zones need the raw workout
+   file and are in LATER.md.
+5. **Recovery readings** (M10, M11). One more read-only request per workout, once. The sync
+   fetches them for new workouts and the last 90 days only; older workouts get theirs when
+   opened.
+6. **Zone bands** (M11) are the ones the Coros app shows by default. If Ryan edits them in
+   Coros, the dashboard will not follow until the setting in LATER.md is built.
