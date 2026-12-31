@@ -55,6 +55,7 @@ import { createAlerts } from './src/alerts.js';
 import { buildInsights, ratioSeries, clampCadence, CADENCE_MIN, CADENCE_MAX } from './src/insights.js';
 import { THRESHOLDS } from './config/thresholds.js';
 import { sportGroup, SPORT_GROUPS } from './config/sports.js';
+import { checkPlan, judgePlans, planRules, MAX_PLANS_PER_DAY } from './src/plans.js';
 
 // The sports a run's effort pace is read for on Insights: road, treadmill and track, and
 // trail runs.
@@ -447,6 +448,72 @@ export function createApp({
       res.json({ ok: true, spm, min: CADENCE_MIN, max: CADENCE_MAX });
     } catch (err) { next(err); }
   });
+
+  // ── Planned workouts ───────────────────────────────────────────────────────
+  //
+  // Plans are the dashboard's own records. They are kept in its database and never sent to
+  // Coros. Every answer is the whole list, each plan set against what was recorded that day,
+  // so a screen can redraw from it after a change.
+
+  const PLAN_LOOKBACK_DAYS = 400;
+  const planId = text => (/^[1-9]\d{0,14}$/.test(text) ? Number(text) : null);
+  const refuse = (res, status, code, error) => res.status(status).json({ ok: false, code, error });
+  const noPlan = res => refuse(res, 404, 'no_plan', 'That plan no longer exists.');
+
+  async function plansPage(today) {
+    const plans = await db.listPlans({ from: addDays(today, -PLAN_LOOKBACK_DAYS) });
+    const due = plans.filter(plan => plan.day <= today);
+    const rows = due.length > 0 ? await db.listActivities({ from: due[0].day }) : [];
+    return { ok: true, today, plans: judgePlans(plans, rows, { today }), rules: planRules() };
+  }
+  // A write to a database without the plans table says how to add it.
+  const planWrite = work => async (req, res, next) => {
+    try {
+      await work(req, res);
+    } catch (err) {
+      if (err.code === 'needs_schema') return refuse(res, 503, 'needs_schema', 'Plans need a new table. Run supabase/schema.sql in the Supabase SQL editor, then try again.');
+      next(err);
+    }
+  };
+  const dayIsFull = async (day, exceptId = null) =>
+    (await db.listPlans({ from: day, to: day })).filter(plan => plan.id !== exceptId).length >= MAX_PLANS_PER_DAY;
+  const fullDay = res => refuse(res, 409, 'day_full', `A day holds up to ${MAX_PLANS_PER_DAY} plans.`);
+
+  app.get('/api/plans', async (req, res, next) => {
+    try {
+      const { today } = await viewContext(req);
+      res.json(await plansPage(today));
+    } catch (err) { next(err); }
+  });
+
+  app.post('/api/plans', planWrite(async (req, res) => {
+    const { today } = await viewContext(req);
+    const checked = checkPlan(req.body, { today });
+    if (!checked.ok) return refuse(res, 400, 'bad_plan', checked.error);
+    if (await dayIsFull(checked.plan.day)) return fullDay(res);
+    const added = await db.addPlan(checked.plan);
+    res.status(201).json({ ...(await plansPage(today)), id: added.id });
+  }));
+
+  app.put('/api/plans/:id', planWrite(async (req, res) => {
+    const { today } = await viewContext(req);
+    const id = planId(req.params.id);
+    const existing = id === null ? null : await db.getPlan(id);
+    if (!existing) return noPlan(res);
+    if (existing.day < today) return refuse(res, 400, 'bad_plan', 'That day has passed. A past plan can be deleted, not changed.');
+    const checked = checkPlan(req.body, { today });
+    if (!checked.ok) return refuse(res, 400, 'bad_plan', checked.error);
+    if (checked.plan.day !== existing.day && await dayIsFull(checked.plan.day, id)) return fullDay(res);
+    if (!(await db.updatePlan(id, checked.plan))) return noPlan(res);
+    res.json({ ...(await plansPage(today)), id });
+  }));
+
+  app.delete('/api/plans/:id', planWrite(async (req, res) => {
+    const { today } = await viewContext(req);
+    const id = planId(req.params.id);
+    if (id === null || !(await db.deletePlan(id))) return noPlan(res);
+    res.json(await plansPage(today));
+  }));
 
   // ── Coros ──────────────────────────────────────────────────────────────────
 

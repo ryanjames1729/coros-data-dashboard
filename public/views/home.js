@@ -2,7 +2,7 @@
 // and totals by sport.
 
 import {
-  api, el, formatDate, formatDay, formatDuration, formatDistance, localToday, plural, activityLink, SignedOut,
+  api, el, formatDate, formatDay, formatDuration, formatDistance, localToday, plural, activityLink, SignedOut, planRow,
 } from '../api.js';
 import { statusCard } from './status.js';
 
@@ -97,6 +97,21 @@ function latestCard(latest, today) {
     activityLink(latest, when));
 }
 
+// Today's planned workouts and the next one after today. Nothing is shown without a plan.
+function plansCard(plans) {
+  if (!plans) return null;
+  const names = Object.fromEntries(plans.rules.sports.map(sport => [sport.key, sport.name]));
+  const today = plans.plans.filter(plan => plan.day === plans.today);
+  const next = plans.plans.find(plan => plan.day > plans.today);
+  if (today.length === 0 && !next) return null;
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Planned'),
+    el('ul', { className: 'activities' },
+      today.map(plan => el('li', {}, planRow(plan, names, 'Today'))),
+      next && el('li', {}, planRow(next, names, `Next: ${formatDay(next.day)}`))),
+    el('a', { className: 'more-link', href: '#/calendar' }, 'Plan on the calendar ›'));
+}
+
 function sportCard(recent) {
   const longest = Math.max(...recent.bySport.map(group => group.durationS), 1);
   const rows = recent.bySport.map(group => el('li', {},
@@ -118,12 +133,14 @@ function sportCard(recent) {
 
 export async function home() {
   // The rest of Home still shows if the status cannot be worked out.
-  const [data, status] = await Promise.all([
+  const optional = path => api(path).catch(err => {
+    if (err instanceof SignedOut) throw err;
+    return null;
+  });
+  const [data, status, plans] = await Promise.all([
     api(`/api/home?today=${localToday()}`),
-    api(`/api/status?today=${localToday()}`).catch(err => {
-      if (err instanceof SignedOut) throw err;
-      return null;
-    }),
+    optional(`/api/status?today=${localToday()}`),
+    optional(`/api/plans?today=${localToday()}`),
   ]);
 
   if (!data.hasData) {
@@ -139,6 +156,7 @@ export async function home() {
   return [
     upkeepCard(data.upkeep),
     status && status.hasData && statusCard(status),
+    plansCard(plans),
     weekCard(data.week, data.target),
     streakTiles(data),
     latestCard(data.latest, data.today),

@@ -85,8 +85,9 @@ export function formatDistance(metres) {
 export const distanceUnit = useMiles ? 'mi' : 'km';
 const unitMetres = useMiles ? 1609.344 : 1000;
 
-// Metres as a number of miles or kilometres, for a chart axis.
+// Metres as a number of miles or kilometres, for a chart axis; and the other way round.
 export const distanceValue = metres => metres / unitMetres;
+export const distanceMetres = value => value * unitMetres;
 
 // Distance to two places, for laps: "0.62 mi".
 export const formatLapDistance = metres =>
@@ -136,3 +137,42 @@ export const activityLink = (activity, lead = null) => el('a', { className: 'act
     el('strong', {}, activity.title),
     el('span', { className: 'muted' }, [lead, activityFacts(activity)].filter(Boolean).join(' · '))),
   el('span', { className: 'chevron', ariaHidden: 'true' }, '›'));
+
+// ── Planned workouts ────────────────────────────────────────────────────────
+
+// "Running · 5.0 mi · Z2": what was planned, in one line.
+export const planFacts = plan => [
+  plan.sportName,
+  plan.distanceM ? formatDistance(plan.distanceM) : formatDuration(plan.durationS),
+  plan.zone && `Z${plan.zone}`,
+].filter(Boolean).join(' · ');
+
+// How a plan stands against what was recorded: a mark, a word, and what differed.
+// `sportNames` maps a sport key to its name.
+export function planOutcome(plan, sportNames = {}) {
+  const differed = difference => {
+    if (difference.field === 'sport') return `planned ${sportNames[difference.planned] || difference.planned}, did ${sportNames[difference.actual] || difference.actual}`;
+    if (difference.field === 'zone') return `planned Z${difference.planned}, mostly Z${difference.actual}`;
+    if (difference.field === 'distance') return `planned ${formatDistance(difference.planned)}, did ${formatDistance(difference.actual) || 'no distance'}`;
+    return `planned ${formatDuration(difference.planned)}, did ${formatDuration(difference.actual) || 'no time'}`;
+  };
+  switch (plan.state) {
+    case 'done': return { mark: '✓', tone: 'good', text: 'Done as planned' };
+    case 'changed': return { mark: '≠', tone: 'warn', text: `Changed: ${plan.differences.map(differed).join('; ')}` };
+    case 'missed': return { mark: '–', tone: 'muted', text: 'Missed' };
+    case 'waiting': return { mark: '○', tone: 'muted', text: 'Planned for today' };
+    default: return { mark: '○', tone: 'muted', text: 'Planned' };
+  }
+}
+
+// A plan as a row: an outlined dot in the sport's colour (a recorded workout's is filled),
+// what was planned, and how it turned out.
+export function planRow(plan, sportNames, lead = null) {
+  const outcome = planOutcome(plan, sportNames);
+  return el('div', { className: 'activity plan' },
+    el('span', { className: `swatch planned sport-${plan.sport}`, ariaHidden: 'true' }),
+    el('div', {},
+      el('strong', {}, [lead, planFacts(plan)].filter(Boolean).join(' · ')),
+      el('span', { className: `plan-outcome ${outcome.tone}` },
+        el('span', { className: 'plan-mark', ariaHidden: 'true' }, outcome.mark), ` ${outcome.text}`)));
+}

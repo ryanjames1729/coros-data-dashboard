@@ -30,6 +30,9 @@
 //   saveActivityZones(id, zones) seconds in each zone ([×6], or null for nothing to count)
 //   noteLapsFailure(id)          counts a failed lap fetch → how many so far
 //   (these three, and hr_zone_s in listActivities, do nothing while the database lacks the zone columns)
+//   listPlans({ from, to })      planned workouts, in day order: { id, day, sport, distance_m, duration_s, zone }
+//   getPlan(id) / addPlan(plan) / updatePlan(id, plan) / deletePlan(id)
+//   (without the planned_workouts table the list is empty and a write fails with code needs_schema)
 //   upsertDaily(rows)            add or refresh per-day values; only the given columns change
 //   listDaily({ from })          stored per-day values from that day on, oldest first
 //   stats()                      counts for the Settings screen
@@ -110,6 +113,11 @@ export function createUnavailableDb(message) {
     activitiesNeedingZones: fail,
     saveActivityZones: fail,
     noteLapsFailure: fail,
+    listPlans: fail,
+    getPlan: fail,
+    addPlan: fail,
+    updatePlan: fail,
+    deletePlan: fail,
     upsertDaily: fail,
     listDaily: fail,
     stats: fail,
@@ -123,6 +131,8 @@ export function createMemoryDb() {
   const activities = new Map();   // label_id -> row
   const laps = new Map();         // label_id -> lap response
   const daily = new Map();        // day -> row
+  const plans = new Map();        // id -> planned workout
+  let nextPlanId = 1;
 
   return {
     kind: 'memory',
@@ -240,6 +250,27 @@ export function createMemoryDb() {
       const row = activities.get(labelId);
       if (row) row.detail_tries += 1;
     },
+    async listPlans({ from = '0001-01-01', to = '9999-12-31' } = {}) {
+      return [...plans.values()].filter(plan => plan.day >= from && plan.day <= to)
+        .sort((a, b) => (a.day === b.day ? a.id - b.id : (a.day < b.day ? -1 : 1))).map(plan => ({ ...plan }));
+    },
+    async getPlan(id) {
+      return plans.has(id) ? { ...plans.get(id) } : null;
+    },
+    async addPlan(plan) {
+      const row = { id: nextPlanId, ...pickPlan(plan) };
+      nextPlanId += 1;
+      plans.set(row.id, row);
+      return { ...row };
+    },
+    async updatePlan(id, plan) {
+      if (!plans.has(id)) return null;
+      plans.set(id, { id, ...pickPlan(plan) });
+      return { ...plans.get(id) };
+    },
+    async deletePlan(id) {
+      return plans.delete(id);
+    },
     async activitiesNeedingZones(limit) {
       return [...activities.values()]
         .filter(row => !row.zones_at && row.laps_tries < MAX_LAPS_TRIES)
@@ -276,6 +307,9 @@ export const MAX_SUMMARY_TRIES = 3;
 export const MAX_DETAIL_TRIES = 3;
 export const MAX_LAPS_TRIES = 3;
 const ZONE_COLUMNS_RECHECK_MS = 10 * 60_000;
+const MISSING_TABLE = ['42P01', 'PGRST205'];     // Postgres's and the API's codes for "no such table"
+const PLAN_COLUMNS = 'id, day, sport, distance_m, duration_s, zone';
+const pickPlan = ({ day, sport, distance_m = null, duration_s = null, zone = null }) => ({ day, sport, distance_m, duration_s, zone });
 const MISSING_COLUMN = ['42703', 'PGRST204'];   // Postgres's and the API's codes for "no such column"
 
 const newestFirst = (a, b) => (a.local_date === b.local_date
@@ -330,6 +364,12 @@ export function createSupabaseDb(client) {
   };
 
   let noZoneColumnsUntil = 0;
+  const planDone = (reply, what) => {
+    if (reply.error && MISSING_TABLE.includes(reply.error.code)) {
+      throw Object.assign(new Error('The planned_workouts table is missing. Run supabase/schema.sql in the Supabase SQL editor.'), { code: 'needs_schema' });
+    }
+    return done(reply, what);
+  };
 
   // Supabase returns at most 1,000 rows per request, so longer lists are read in pages.
   const everyRow = async (table, columns, orderBy, narrow = query => query) => {
@@ -352,6 +392,7 @@ export function createSupabaseDb(client) {
         const tables = [
           ['settings', 'key'], ['coros_connection', 'id'], ['raw_responses', 'keep'],
           ['activities', 'label_id'], ['daily_metrics', 'day'], ['activity_laps', 'label_id'],
+          ['planned_workouts', 'id'],
         ];
         for (const [table, column] of tables) {
           const { error } = await client.from(table).select(column).limit(1);
@@ -506,6 +547,30 @@ export function createSupabaseDb(client) {
         .order('local_date', { ascending: false }).order('start_ts', { ascending: false }).limit(limit);
       if (error && MISSING_COLUMN.includes(error.code)) return [];
       return done({ data, error }, 'read activities');
+    },
+    // Planned workouts have a table of their own. Until it exists there are simply no plans,
+    // and saving one says what to do.
+    async listPlans({ from = '0001-01-01', to = '9999-12-31' } = {}) {
+      try {
+        return await everyRow('planned_workouts', PLAN_COLUMNS, ['day', 'id'], query => query.gte('day', from).lte('day', to));
+      } catch (err) {
+        if (MISSING_TABLE.includes(err.code)) return [];
+        throw err;
+      }
+    },
+    async getPlan(id) {
+      return planDone(await client.from('planned_workouts').select(PLAN_COLUMNS).eq('id', id).maybeSingle(), 'read a plan');
+    },
+    async addPlan(plan) {
+      return planDone(await client.from('planned_workouts').insert(pickPlan(plan)).select(PLAN_COLUMNS).single(), 'save a plan');
+    },
+    async updatePlan(id, plan) {
+      return planDone(await client.from('planned_workouts')
+        .update({ ...pickPlan(plan), updated_at: new Date().toISOString() }).eq('id', id).select(PLAN_COLUMNS).maybeSingle(), 'save a plan');
+    },
+    async deletePlan(id) {
+      const rows = planDone(await client.from('planned_workouts').delete().eq('id', id).select('id'), 'delete a plan');
+      return Array.isArray(rows) && rows.length > 0;
     },
     async activitiesNeedingZones(limit) {
       const { data, error } = await client.from('activities').select('label_id, sport_type, local_date, duration_s, distance_m, avg_hr')

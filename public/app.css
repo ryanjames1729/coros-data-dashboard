@@ -603,3 +603,34 @@ th:first-child { text-align: left; }
 .read a { color: var(--accent); font-weight: 600; text-decoration: none; }
 .card p.small a { color: var(--accent); font-weight: 600; text-decoration: none; }
 .key-tri { width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid var(--sport); }
+
+/* Planned workouts: an outlined dot where a recorded workout has a filled one */
+
+.swatch.planned { background: transparent; border: 2px solid var(--sport); }
+.plan-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.plan-outcome { display: block; color: var(--muted); }
+.plan-outcome.good { color: var(--good); }
+.plan-outcome.warn { color: var(--warn); font-weight: 600; }
+.plan-mark { display: inline-block; min-width: 1em; text-align: center; font-weight: 700; }
+.day-panel h2:focus { outline: none; }
+.day-panel h3 { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+
+.plan-form { border-top: 1px solid var(--line); padding-top: 12px; }
+.plan-form h3 { color: var(--text); font-size: 0.95rem; text-transform: none; letter-spacing: 0; }
+.field-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.field-row label { font-weight: 600; }
+input.field {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;   /* 16px or more, so a phone does not zoom in on focus */
+}
+.zone-chips .chip { min-width: 44px; justify-content: center; padding: 0 10px; }
+.form-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.button.small { min-height: 40px; padding: 0 12px; font-size: 0.9rem; }
+.button.danger { color: var(--bad); }

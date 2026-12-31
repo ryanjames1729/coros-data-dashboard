@@ -33,6 +33,14 @@ Ideas that came up during the build and are not in [SCOPE.md](SCOPE.md). None of
 - **Suggested training plans.** The calendar records what Ryan plans; it does not propose
   workouts or build a schedule.
 - **Repeating plans and templates,** such as "easy run every Tuesday".
+- **Notes on a plan,** such as the route or the session ("6 x 800 m"). A plan is a sport, a
+  size and a zone only.
+- **A link from a plan to the workout that answered it,** and the plan shown on that
+  workout's page.
+- **Plans in the weekly target and the alert email:** counting planned days toward the
+  week's outlook, or a reminder on the morning of a planned workout.
+- **Zones by pace or power.** A plan's zone is a heart-rate zone, because that is what M13
+  works out for every workout.
 - **A warning when the plan itself is too hard,** from the planned zones of the week ahead,
   before any of it is run.
 - **Cadence at a like-for-like pace.** Cadence rises with speed, so the trend would be fairer

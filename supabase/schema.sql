@@ -159,3 +159,21 @@ create table if not exists activity_laps (
 );
 
 alter table activity_laps enable row level security;
+
+-- Workouts planned ahead on the calendar (M14). These are the dashboard's own: nothing here
+-- comes from Coros and nothing here is sent to Coros. A plan has a distance or a time, never
+-- both; sport is one of the dashboard's five sport groups; zone is 1 to 6, or null for none.
+create table if not exists planned_workouts (
+  id          bigint generated always as identity primary key,
+  day         date not null,
+  sport       text not null,
+  distance_m  integer,
+  duration_s  integer,
+  zone        smallint,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+create index if not exists planned_workouts_day on planned_workouts (day);
+
+alter table planned_workouts enable row level security;

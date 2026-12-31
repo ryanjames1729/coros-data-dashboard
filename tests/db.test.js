@@ -402,3 +402,52 @@ test('the stand-in database keeps time in zone, newest first, and counts failed 
   await db.upsertActivities([{ label_id: '2', sport_type: 100, local_date: '2030-01-06', start_ts: 6, duration_s: 3600, avg_hr: 150 }]);
   assert.deepEqual((await db.getActivity('2')).hr_zone_s, [0, 3600, 0, 0, 0, 0]);
 });
+
+// ── Planned workouts ────────────────────────────────────────────────────────
+
+test('the stand-in database keeps plans in day order and gives each its own id', async () => {
+  const db = createMemoryDb();
+  const later = await db.addPlan({ day: '2030-02-02', sport: 'run', distance_m: 5000, zone: 2, extra: 'dropped' });
+  const sooner = await db.addPlan({ day: '2030-02-01', sport: 'climb', duration_s: 3600 });
+  assert.deepEqual(later, { id: 1, day: '2030-02-02', sport: 'run', distance_m: 5000, duration_s: null, zone: 2 });
+  assert.deepEqual((await db.listPlans()).map(plan => plan.id), [sooner.id, later.id]);
+  assert.deepEqual((await db.listPlans({ from: '2030-02-02', to: '2030-02-02' })).map(plan => plan.id), [later.id]);
+  assert.deepEqual(await db.updatePlan(later.id, { day: '2030-02-03', sport: 'bike', duration_s: 1800 }),
+    { id: later.id, day: '2030-02-03', sport: 'bike', distance_m: null, duration_s: 1800, zone: null });
+  assert.equal(await db.updatePlan(99, { day: '2030-02-03', sport: 'bike', duration_s: 1800 }), null);
+  assert.equal(await db.getPlan(99), null);
+  assert.deepEqual([await db.deletePlan(sooner.id), await db.deletePlan(sooner.id)], [true, false]);
+  assert.equal((await db.addPlan({ day: '2030-02-01', sport: 'run', distance_m: 1000 })).id, 3, 'an id is never used twice');
+});
+
+test('Supabase: plans are read and written through their own table, by named columns', async () => {
+  const stored = { id: 7, day: '2030-02-02', sport: 'run', distance_m: 5000, duration_s: null, zone: 2 };
+  const client = recordingClient(() => ({ data: [stored], error: null }));
+  const db = createSupabaseDb(client);
+  assert.deepEqual(await db.listPlans({ from: '2030-02-01', to: '2030-02-28' }), [stored]);
+  assert.ok(client.calls.every(call => call[0] === 'planned_workouts'));
+  assert.equal(client.calls.find(call => call[1] === 'select')[2], 'id, day, sport, distance_m, duration_s, zone');
+  assert.deepEqual(client.calls.filter(call => ['gte', 'lte'].includes(call[1])).map(call => call.slice(1)), [['gte', 'day', '2030-02-01'], ['lte', 'day', '2030-02-28']]);
+
+  const writer = recordingClient(() => ({ data: stored, error: null }));
+  await createSupabaseDb(writer).addPlan({ ...stored, id: 99, note: 'dropped' });
+  assert.deepEqual(writer.calls.find(call => call[1] === 'insert')[2], { day: '2030-02-02', sport: 'run', distance_m: 5000, duration_s: null, zone: 2 });
+  await createSupabaseDb(writer).updatePlan(7, stored);
+  assert.deepEqual(writer.calls.filter(call => call[1] === 'eq').at(-1), ['planned_workouts', 'eq', 'id', 7]);
+
+  const remover = recordingClient(() => ({ data: [{ id: 7 }], error: null }));
+  assert.equal(await createSupabaseDb(remover).deletePlan(7), true);
+  assert.equal(await createSupabaseDb(recordingClient(() => ({ data: [], error: null }))).deletePlan(7), false);
+});
+
+test('Supabase: without the plans table there are no plans, and saving one says to run the schema', async () => {
+  for (const code of ['42P01', 'PGRST205']) {
+    const db = createSupabaseDb(recordingClient(() => ({ data: null, error: { code, message: 'relation "planned_workouts" does not exist' } })));
+    assert.deepEqual(await db.listPlans(), []);
+    await assert.rejects(db.addPlan({ day: '2030-02-02', sport: 'run', distance_m: 5000 }), err => err.code === 'needs_schema' && /schema\.sql/.test(err.message));
+    await assert.rejects(db.deletePlan(1), err => err.code === 'needs_schema');
+    assert.equal((await db.check()).state, 'needs_schema');
+  }
+  const broken = createSupabaseDb(recordingClient(() => ({ data: null, error: { code: '500', message: 'down' } })));
+  await assert.rejects(broken.listPlans(), /down/);
+});

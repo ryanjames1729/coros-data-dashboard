@@ -149,10 +149,40 @@ Coros needs reconnecting, the last sync did not finish, or no sync has completed
 
 
 - **Home** shows this week against the weekly target, the day streak, weeks on target, the
-  latest workout, and the last four weeks by sport.
+  latest workout, and the last four weeks by sport. When something is planned it also shows
+  today's plan and the next one after it.
 - **Calendar** has a month view and a twelve-month view, coloured by sport. Tap a day to list
   its activities, tap a sport to show only that sport, and read each week's result in the last
   column of the month view.
+
+### Planning workouts
+
+Tap a day, today or up to a year ahead, then **Plan a workout**. A plan is a sport, a size and
+a zone:
+
+- **Sport** is one of the five groups. **Size** is a distance or a time for running, trail and
+  hiking, and cycling, and a time for climbing and for strength and other. **Zone** is a
+  heart-rate zone, Z1 to Z6, or none; climbing and strength are planned without one.
+- A day holds up to three plans. On the month view a plan is an **outlined dot** in the
+  sport's colour, where a recorded workout is a filled one. **Change** opens a plan to edit
+  or delete it.
+- Once the day comes, each plan is set against what Coros recorded that day:
+  - **Done:** a workout of the same sport group, within 15% of the planned distance or time,
+    with most of its heart-rate time in the planned zone.
+  - **Changed:** a workout was recorded, but the sport, the size or the zone differs. It says
+    which, with both values ("planned Z2, mostly Z3").
+  - **Missed:** the day passed with no workout to set against it.
+  - Today's plan waits until a workout of that sport arrives or the day ends. A plan without
+    a zone, or a workout whose time in zone is not worked out, is judged on sport and size.
+    Each workout answers one plan.
+- A past plan can be removed but not changed.
+- **Plans stay in the dashboard.** They are kept in its own database table and are never sent
+  to Coros or to the watch; the app still only reads from Coros.
+- This needs the `planned_workouts` table: run [`supabase/schema.sql`](supabase/schema.sql) in
+  the Supabase SQL editor once more after updating. Until then the calendar works as before,
+  and saving a plan says the table is missing.
+
+The rules are in [`src/plans.js`](src/plans.js), with the limits at the top.
 
 How the numbers are worked out ([`src/metrics.js`](src/metrics.js)):
 

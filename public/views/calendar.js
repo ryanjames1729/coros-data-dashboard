@@ -1,12 +1,18 @@
 // Calendar: a month view and a twelve-month view, coloured by sport, with streaks and each
-// week's result against the target. Tapping a day lists that day's activities.
+// week's result against the target. Tapping a day lists that day's activities and its planned
+// workouts; a day today or ahead can have workouts planned on it.
 //
-// Everything is drawn from one /api/calendar answer, so moving between months is instant.
+// Everything is drawn from one /api/calendar answer and one /api/plans answer, so moving
+// between months is instant. Plans are the dashboard's own: they are never sent to Coros.
 
-import { api, el, formatDate, formatDay, addDays, localToday, plural, activityLink } from '../api.js';
+import {
+  api, el, formatDate, formatDay, addDays, localToday, plural, activityLink, segments, SignedOut,
+  distanceUnit, distanceValue, distanceMetres, planFacts, planOutcome, planRow,
+} from '../api.js';
 
-// What the viewer was looking at, kept while they move between tabs.
-const view = { mode: 'month', month: null, selected: null, sport: null };
+// What the viewer was looking at, kept while they move between tabs. `form` is the plan being
+// written, if any: { id, day, sport, by: 'distance' | 'time', amount, zone }.
+const view = { mode: 'month', month: null, selected: null, sport: null, form: null };
 
 const monthOf = day => day.slice(0, 7);
 const firstOf = month => `${month}-01`;
@@ -21,6 +27,17 @@ const monthTitle = (month, form = 'long') =>
 const shortDay = day => formatDay(day, { month: 'short', day: 'numeric' });
 
 const swatch = sport => el('span', { className: `swatch sport-${sport}`, ariaHidden: 'true' });
+const plannedSwatch = sport => el('span', { className: `swatch planned sport-${sport}`, ariaHidden: 'true' });
+
+// Plans that have no recorded workout standing for them: these get their own outlined mark.
+const OPEN_STATES = ['planned', 'waiting', 'missed'];
+// A typed number: a comma works as a decimal point. Null when it is not a number above zero.
+const typedNumber = text => {
+  const value = Number(String(text).trim().replace(',', '.'));
+  return Number.isFinite(value) && value > 0 ? value : null;
+};
+// 8047 m → "5", 4023 m → "2.5": a stored distance as the viewer would have typed it.
+const typedDistance = metres => String(Number(distanceValue(metres).toFixed(2)));
 
 // The sport a day is coloured by in the small year grid: the one with the most time.
 function mainSport(activities) {
@@ -29,17 +46,30 @@ function mainSport(activities) {
   return Object.entries(time).sort((a, b) => b[1] - a[1])[0][0];
 }
 
-const describeDay = (day, activities) => `${formatDay(day, { weekday: 'long', month: 'long', day: 'numeric' })}: `
-  + (activities.length ? activities.map(a => a.title).join(', ') : 'no activity');
+const describeDay = (day, activities, plans, sportName) => `${formatDay(day, { weekday: 'long', month: 'long', day: 'numeric' })}: `
+  + (activities.length ? activities.map(a => a.title).join(', ') : (plans.length ? 'no activity' : (day > localToday() ? 'nothing planned' : 'no activity')))
+  + (plans.length ? `. Planned: ${plans.map(plan => `${planFacts(plan)} (${planOutcome(plan, sportName).text})`).join(', ')}` : '');
 
 export async function calendar() {
-  const data = await api(`/api/calendar?today=${localToday()}`);
+  // The calendar still shows if the plans cannot be read; planning is then left off.
+  const [data, loadedPlans] = await Promise.all([
+    api(`/api/calendar?today=${localToday()}`),
+    api(`/api/plans?today=${localToday()}`).catch(err => {
+      if (err instanceof SignedOut) throw err;
+      return null;
+    }),
+  ]);
+  let plans = loadedPlans;
+  const plansOn = day => (plans ? plans.plans.filter(plan => plan.day === day) : []);
   const thisMonth = monthOf(data.today);
   const firstMonth = monthOf(data.firstDay);
+  const lastPlanDay = plans ? addDays(data.today, plans.rules.aheadDays) : data.today;
+  const lastMonth = monthOf(lastPlanDay);
   const weekByStart = new Map(data.weeks.map(week => [week.start, week]));
   const sportName = Object.fromEntries(data.sports.map(sport => [sport.key, sport.name]));
 
-  if (!view.month || view.month > thisMonth || view.month < firstMonth) view.month = thisMonth;
+  if (!view.month || view.month > lastMonth || view.month < firstMonth) view.month = thisMonth;
+  if (view.form && (!plans || view.form.day !== view.selected)) view.form = null;
   if (view.selected && !view.selected.startsWith(view.month)) view.selected = null;
   if (!view.selected && view.month === thisMonth) view.selected = data.today;
 
@@ -47,6 +77,8 @@ export async function calendar() {
   const draw = () => body.replaceChildren(...(view.mode === 'month' ? monthView() : yearView()));
 
   const shown = activities => (view.sport ? activities.filter(a => a.sport === view.sport) : activities);
+  // After a redraw the thing just touched is gone; this puts the keyboard and screen reader back in the day's card.
+  const focusOn = selector => body.querySelector(selector)?.focus();
 
   // ── Streaks ───────────────────────────────────────────────────────────────
 
@@ -111,13 +143,171 @@ export async function calendar() {
       week.met ? '✓' : `${week.activeDays}/${data.target}`);
   }
 
+  // ── Planned workouts ──────────────────────────────────────────────────────
+
+  const plansUrl = (id = null) => `/api/plans${id === null ? '' : `/${id}`}?today=${localToday()}`;
+  // Every change answers with the whole list again, so the calendar redraws from it.
+  const afterChange = answer => {
+    plans = answer;
+    view.form = null;
+    draw();
+    focusOn('.day-panel h2');
+  };
+
+  // The form for a new plan or a change to one. It redraws itself as choices are made, so
+  // what has been typed is kept.
+  function planForm(form) {
+    const { rules } = plans;
+    const node = el('form', { className: 'plan-form stack', noValidate: true, ariaLabel: form.id ? 'Change this plan' : 'Plan a workout' });
+    const error = el('p', { className: 'error', role: 'alert', hidden: true });
+    const fail = text => { error.textContent = text; error.hidden = false; };
+    let busy = false;
+
+    // One choice in a group of chips. Choosing redraws the form, so focus is put back on the
+    // chosen chip of the same group.
+    const pick = (group, pressed, label, onPick) => {
+      const chip = el('button', { type: 'button', className: 'chip' }, label);
+      chip.setAttribute('aria-pressed', String(pressed));
+      chip.addEventListener('click', () => { onPick(); error.hidden = true; render(); node.querySelector(`[aria-label="${group}"] [aria-pressed="true"]`)?.focus(); });
+      return chip;
+    };
+
+    const send = async (method, bodyOf) => {
+      if (busy) return;
+      busy = true;
+      error.hidden = true;
+      for (const button of node.querySelectorAll('button')) button.disabled = true;
+      try {
+        afterChange(await api(plansUrl(form.id), { method, body: bodyOf && bodyOf() }));
+      } catch (err) {
+        if (err instanceof SignedOut) return;
+        busy = false;
+        for (const button of node.querySelectorAll('button')) button.disabled = false;
+        fail(err.message);
+      }
+    };
+
+    function render() {
+      const sport = rules.sports.find(entry => entry.key === form.sport);
+      if (!sport.byDistance) Object.assign(form, { by: 'time', zone: null });
+      const input = el('input', {
+        id: 'plan-amount', className: 'field', type: 'text', inputMode: form.by === 'distance' ? 'decimal' : 'numeric',
+        autocomplete: 'off', value: form.amount, enterKeyHint: 'done',
+      });
+      input.addEventListener('input', () => { form.amount = input.value; error.hidden = true; });
+      const zone = form.zone && rules.zones.find(entry => entry.zone === form.zone);
+
+      const remove = form.id && el('button', { type: 'button', className: 'button quiet danger' }, 'Delete');
+      if (remove) {
+        remove.addEventListener('click', () => {
+          if (remove.dataset.armed) return send('DELETE');
+          remove.dataset.armed = 'yes';
+          remove.textContent = 'Tap again to delete';
+          return null;
+        });
+      }
+      const cancel = el('button', { type: 'button', className: 'button' }, 'Cancel');
+      cancel.addEventListener('click', () => { view.form = null; draw(); focusOn('.day-panel h2'); });
+
+      node.replaceChildren(
+        el('h3', {}, form.id ? 'Change this plan' : 'Plan a workout'),
+        el('div', { className: 'chips', role: 'group', ariaLabel: 'Sport' },
+          rules.sports.map(entry => pick('Sport', entry.key === form.sport, [swatch(entry.key), entry.name], () => {
+            if (entry.byDistance !== sport.byDistance) Object.assign(form, { by: entry.byDistance ? 'distance' : 'time', amount: '' });
+            form.sport = entry.key;
+          }))),
+        sport.byDistance && segments([['distance', 'Distance'], ['time', 'Time']], form.by,
+          by => { Object.assign(form, { by, amount: '' }); render(); }, 'Plan by distance or by time'),
+        el('div', { className: 'field-row' },
+          el('label', { htmlFor: 'plan-amount' }, form.by === 'distance' ? 'Distance' : 'Time'),
+          input,
+          el('span', { className: 'muted' }, form.by === 'distance' ? distanceUnit : 'minutes')),
+        sport.byDistance && el('div', { className: 'stack tight' },
+          el('div', { className: 'chips zone-chips', role: 'group', ariaLabel: 'Heart-rate zone' },
+            pick('Heart-rate zone', form.zone === null, 'None', () => { form.zone = null; }),
+            rules.zones.map(entry => pick('Heart-rate zone', entry.zone === form.zone, `Z${entry.zone}`, () => { form.zone = entry.zone; }))),
+          el('p', { className: 'muted small' }, zone
+            ? `Z${zone.zone}: ${zone.name}. Done when most of the workout's heart-rate time is in this zone.`
+            : 'No zone: the plan is judged on sport and size only.')),
+        error,
+        el('div', { className: 'form-actions' },
+          el('button', { type: 'submit', className: 'button primary' }, form.id ? 'Save' : 'Add to this day'), cancel, remove));
+    }
+
+    node.addEventListener('submit', event => {
+      event.preventDefault();
+      const amount = typedNumber(form.amount);
+      if (amount === null) return fail(form.by === 'distance' ? `Type a distance in ${distanceUnit === 'mi' ? 'miles' : 'kilometres'}.` : 'Type the time in minutes.');
+      return send(form.id ? 'PUT' : 'POST', () => ({
+        day: form.day, sport: form.sport, zone: form.zone,
+        ...(form.by === 'distance' ? { distanceM: Math.round(distanceMetres(amount)) } : { durationS: Math.round(amount) * 60 }),
+      }));
+    });
+    render();
+    return node;
+  }
+
+  // One planned workout in the day's list. Today or ahead it can be changed; once the day has
+  // passed it can only be removed.
+  function planItem(plan, canChange) {
+    const action = el('button', { type: 'button', className: 'button small' }, canChange ? 'Change' : 'Remove');
+    action.setAttribute('aria-label', `${canChange ? 'Change' : 'Remove'} the plan: ${planFacts(plan)}`);
+    action.addEventListener('click', async () => {
+      if (canChange) {
+        view.form = {
+          id: plan.id, day: plan.day, sport: plan.sport, zone: plan.zone,
+          by: plan.distanceM ? 'distance' : 'time',
+          amount: plan.distanceM ? typedDistance(plan.distanceM) : String(Math.round(plan.durationS / 60)),
+        };
+        draw();
+        focusOn('.plan-form [aria-pressed="true"]');
+        return;
+      }
+      if (!action.dataset.armed) {
+        action.dataset.armed = 'yes';
+        action.textContent = 'Tap again';
+        return;
+      }
+      action.disabled = true;
+      try {
+        afterChange(await api(plansUrl(plan.id), { method: 'DELETE' }));
+      } catch (err) {
+        if (err instanceof SignedOut) return;
+        action.disabled = false;
+        action.textContent = 'Could not remove';
+      }
+    });
+    return el('li', { className: 'plan-item' }, planRow(plan, sportName), action);
+  }
+
   function dayPanel(day) {
     const activities = data.days[day] || [];
-    return el('section', { className: 'card stack', ariaLive: 'polite' },
-      el('h2', {}, day === data.today ? `Today, ${formatDay(day)}` : formatDay(day, { weekday: 'long', month: 'long', day: 'numeric' })),
-      activities.length === 0
-        ? el('p', { className: 'muted' }, day > data.today ? 'Still to come.' : (day === data.today ? 'No activity yet today.' : 'Rest day.'))
-        : el('ul', { className: 'activities' }, activities.map(activity => el('li', {}, activityLink(activity)))));
+    const dayPlans = plansOn(day);
+    const canPlan = Boolean(plans) && day >= data.today && day <= lastPlanDay;
+    const form = view.form && view.form.day === day ? view.form : null;
+    const full = dayPlans.length >= (plans ? plans.rules.maxPerDay : 0);
+
+    const start = canPlan && !form && !full && el('button', { type: 'button', className: 'button' }, 'Plan a workout');
+    if (start) {
+      start.addEventListener('click', () => {
+        view.form = { id: null, day, sport: view.sport || 'run', by: 'distance', amount: '', zone: null };
+        draw();
+        focusOn('.plan-form [aria-pressed="true"]');
+      });
+    }
+
+    return el('section', { className: 'card stack day-panel' },
+      el('h2', { tabIndex: -1 }, day === data.today ? `Today, ${formatDay(day)}` : formatDay(day, { weekday: 'long', month: 'long', day: 'numeric' })),
+      activities.length > 0
+        ? el('ul', { className: 'activities' }, activities.map(activity => el('li', {}, activityLink(activity))))
+        : (dayPlans.length === 0 || day <= data.today) && el('p', { className: 'muted' },
+          day > data.today ? 'Nothing planned.' : (day === data.today ? 'No activity yet today.' : (dayPlans.length ? 'No activity recorded.' : 'Rest day.'))),
+      dayPlans.length > 0 && el('h3', {}, 'Planned'),
+      dayPlans.length > 0 && el('ul', { className: 'activities' }, dayPlans.map(plan => planItem(plan, canPlan))),
+      form && planForm(form),
+      start,
+      canPlan && !form && full && el('p', { className: 'muted small' }, `A day holds up to ${plans.rules.maxPerDay} plans.`),
+      !plans && day >= data.today && el('p', { className: 'muted small' }, 'Plans could not be loaded, so planning is off for now.'));
   }
 
   function monthView() {
@@ -136,31 +326,41 @@ export async function calendar() {
         }
         const all = data.days[day] || [];
         const mine = shown(all);
-        const dots = mine.slice(0, mine.length > 3 ? 2 : 3).map(activity => swatch(activity.sport));
+        const dayPlans = plansOn(day);
+        // A filled dot for each recorded workout, then an outlined one for each plan that no
+        // recorded workout stands for.
+        const marks = [
+          ...mine.map(activity => swatch(activity.sport)),
+          ...shown(dayPlans).filter(plan => OPEN_STATES.includes(plan.state)).map(plan => plannedSwatch(plan.sport)),
+        ];
+        const dots = marks.slice(0, marks.length > 3 ? 2 : 3);
         const cell = el('button', {
           type: 'button',
           className: `day${day === data.today ? ' today' : ''}${day > data.today ? ' ahead' : ''}${mine.length ? ' active' : ''}`,
-          title: describeDay(day, all),
-          ariaLabel: describeDay(day, all),
+          title: describeDay(day, all, dayPlans, sportName),
+          ariaLabel: describeDay(day, all, dayPlans, sportName),
         },
         el('span', { className: 'day-number' }, String(Number(day.slice(8)))),
-        el('span', { className: 'dots' }, dots, mine.length > 3 && el('span', { className: 'more' }, `+${mine.length - 2}`)));
+        el('span', { className: 'dots' }, dots, marks.length > 3 && el('span', { className: 'more' }, `+${marks.length - 2}`)));
         cell.setAttribute('aria-pressed', String(day === view.selected));
-        cell.addEventListener('click', () => { view.selected = day; draw(); });
+        cell.addEventListener('click', () => { view.selected = day; view.form = null; draw(); });
         grid.append(cell);
       }
       grid.append(weekMark(weekByStart.get(monday)));
     }
 
     const activeDays = Object.keys(data.days).filter(day => monthOf(day) === month && shown(data.days[day]).length > 0).length;
+    const ahead = plans ? shown(plans.plans).filter(plan => monthOf(plan.day) === month && plan.day >= data.today && plan.state !== 'done').length : 0;
     return [
       el('section', { className: 'card stack' },
-        nav(monthTitle(month), count => { view.month = shiftMonth(month, count); view.selected = null; },
-          month > firstMonth, month < thisMonth, 'month'),
+        nav(monthTitle(month), count => { view.month = shiftMonth(month, count); view.selected = null; view.form = null; },
+          month > firstMonth, month < lastMonth, 'month'),
         grid,
         el('p', { className: 'muted small' },
-          `${plural(activeDays, 'active day')}${view.sport ? ` of ${sportName[view.sport].toLowerCase()}` : ''} this month. `
-          + 'The last column shows each week against your target.')),
+          (month > thisMonth ? '' : `${plural(activeDays, 'active day')}${view.sport ? ` of ${sportName[view.sport].toLowerCase()}` : ''} this month. `)
+          + (ahead > 0 ? `${plural(ahead, 'workout')} planned ahead. ` : '')
+          + (month > thisMonth ? 'Tap a day to plan a workout on it.' : 'The last column shows each week against your target.')
+          + (plans ? ' A filled dot is a recorded workout; an outlined dot is a plan.' : ''))),
       view.selected && dayPanel(view.selected),
     ].filter(Boolean);
   }
@@ -196,7 +396,7 @@ export async function calendar() {
   }
 
   function yearView() {
-    const last = view.month;
+    const last = view.month > thisMonth ? thisMonth : view.month;   // the year view looks back, not ahead
     const months = Array.from({ length: 12 }, (_, index) => shiftMonth(last, index - 11));
     const title = `${monthTitle(months[0], 'short')} ${months[0].slice(0, 4)} to ${monthTitle(last, 'short')} ${last.slice(0, 4)}`;
     return [el('section', { className: 'card stack' },

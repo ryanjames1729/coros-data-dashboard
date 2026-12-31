@@ -20,7 +20,7 @@ himself, and the build stops after each for his go-ahead.
 - [x] M11 Zones, and comparisons across runs (approved 2026-12-31; built and tested with made-up data and checked privately against Ryan's two run files and two zone screenshots; Ryan to run acceptance checks 10 and 11)
 - [x] M12 Insights: pace against heart rate as lines, and a cadence trend (approved 2026-12-31; built and tested with made-up data; Ryan to run acceptance checks 12 and 13)
 - [x] M13 Time in zone for every workout, and zone intensity in the status (built and tested with made-up data; Ryan to run `supabase/schema.sql` again, then acceptance check 14 and the replay)
-- [ ] M14 Planned workouts on the calendar
+- [x] M14 Planned workouts on the calendar (built and tested with made-up data; Ryan to run `supabase/schema.sql` again, then acceptance check 15)
 
 ## How it fits together
 
@@ -598,6 +598,27 @@ that reads them together, the way heart-rate drift does.
   and deletes a plan, in light and dark, at 320 pixels and at desktop width. Then Ryan runs
   acceptance check 15.
 - **Routing:** sonnet, medium effort, main thread
+- **As built (2026-12-31):** 13 files against about 13 planned. `tests/auth.test.js` needed
+  no change: its test already walks every `/api` address the app has, so the four new ones
+  are covered there, and `tests/plans.test.js` checks them again by name, including with the
+  hourly job's secret. `PLAN.md` and `tests/db.test.js` aside, the list is as planned.
+  Decisions made while building:
+  - Running, trail and hiking, and cycling can be planned by distance **or** by time;
+    climbing and strength by time only, and without a zone.
+  - A plan can be made up to a year ahead, so the month view now steps forward that far.
+  - Today, a workout of another sport does not answer a plan: the planned one may still
+    come. After the day, a spare workout of another sport makes the plan "changed".
+  - Each workout answers one plan. With two plans of the same sport, each takes the
+    workout closest to it.
+  - A past plan can be removed but not changed, so the record of what was planned cannot be
+    edited to match what was done.
+  - Every change answers with the whole list of plans, so the calendar redraws without a
+    second request. Without the new table, plans read as empty and saving says to run the
+    schema; Settings shows the database as needing the schema.
+  314 tests pass. Browser run on a phone in light and dark, at 320 px and on a desktop:
+  added, changed and deleted plans, filled a day to three, saw done, changed and missed on
+  past days; no sideways scroll, no console errors. Not checked: the Supabase versions of
+  the plan calls against a real database, and acceptance check 15 with a real workout.
 - **Then a third review:** one reviewer on opus with fresh context, given SCOPE.md and the
   diff of M12 to M14 only.
 
