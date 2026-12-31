@@ -1,5 +1,6 @@
-// One workout: its figures, laps (pace and heart rate, charted and as a table), heart-rate
-// drift, and how it compares with similar past workouts.
+// One workout: its figures, laps (charted to scale and as a table), one analysis that reads
+// hills, heart-rate drift, form and recovery together, and how it compares with similar past
+// workouts.
 //
 // The server sends metres, seconds and beats per minute; this screen shows miles or
 // kilometres to suit the device.
@@ -7,7 +8,11 @@
 import {
   api, el, formatDay, formatClock, formatDistance, formatLapDistance, formatElevation, formatPace, formatSpeed,
   paceSeconds, speedValue, speedUnit, distanceUnit, distanceValue, plural, activityLink,
+  formatStride, strideValue, strideUnit, segments, keyItem,
 } from '../api.js';
+
+// Which extra lap chart was last chosen, kept while moving between workouts.
+const view = { extra: 'cadence' };
 import { lineChart, lapProfile, chartGroup } from '../charts.js';
 
 // Cyclists think in speed; everyone else on the move thinks in pace.
@@ -37,8 +42,12 @@ function summaryCard({ activity, more, notice }, measure) {
     figure('Distance', formatDistance(activity.distanceM)),
     figure('Time', formatClock(activity.durationS)),
     figure(measure.name, measure.format(activity.speedMps)),
+    figure('Effort pace', formatPace(activity.effortSpeedMps)),
     figure('Avg heart rate', activity.avgHr && `${activity.avgHr} bpm`),
     figure('Max heart rate', activity.maxHr && `${activity.maxHr} bpm`),
+    figure('Cadence', activity.cadence && `${activity.cadence} spm`),
+    figure('Stride length', formatStride(activity.strideM)),
+    figure('Power', activity.powerW && `${activity.powerW} W`),
     figure('Climb', activity.elevGainM > 0 && formatElevation(activity.elevGainM)),
     figure('Calories', activity.calories && `${activity.calories.toLocaleString()} kcal`),
     figure('Training load', activity.load && String(activity.load)),
@@ -109,8 +118,19 @@ function lapLines(page, measure) {
   return charts;
 }
 
+// The measures a run adds to its laps, each drawn on request as a third chart.
+const LAP_EXTRAS = [
+  { key: 'cadence', name: 'Cadence', unit: 'steps a minute', short: 'spm', read: lap => lap.cadence, text: value => `${Math.round(value)} spm` },
+  { key: 'stride', name: 'Stride', unit: strideUnit, short: strideUnit, read: lap => strideValue(lap.strideM), text: value => `stride ${value.toFixed(2)} ${strideUnit}`, tick: value => value.toFixed(2) },
+  { key: 'ground', name: 'Ground time', pick: 'Ground', unit: 'milliseconds', short: 'ms', read: lap => lap.groundMs, text: value => `ground ${Math.round(value)} ms` },
+  { key: 'power', name: 'Power', unit: 'watts', short: 'W', read: lap => lap.powerW, text: value => `${Math.round(value)} W` },
+];
+const sentFor = (laps, extra) => laps.filter(lap => extra.read(lap) !== null && extra.read(lap) !== undefined).length >= 2;
+
 // Laps of a run or ride, drawn to scale: each lap is as wide as it was long, pace (or speed)
-// above and heart rate below on the same distance axis. Touching either marks the lap on both.
+// above and heart rate below on the same distance axis. A run adds effort pace to the pace
+// chart and a third chart of cadence, stride length, ground time or power. Touching any of
+// them marks the lap on all.
 function lapProfiles(page, measure) {
   const { laps, activity } = page;
   let along = 0;
@@ -123,60 +143,98 @@ function lapProfiles(page, measure) {
   const charts = [];
   const colourVar = `--sport-${activity.sport}`;
   const formatX = value => String(Math.round(value * 100) / 100);
+  const extras = LAP_EXTRAS.filter(extra => sentFor(laps, extra));
+  const xTitle = `Distance, ${distanceUnit}`;
 
   const speeds = laps.map(lap => measure.value(lap.speedMps));
+  const efforts = measure.reverse && laps.filter(lap => lap.effortSpeedMps).length >= 2
+    ? laps.map(lap => measure.value(lap.effortSpeedMps)) : null;
   if (speeds.filter(value => value !== null).length >= 2) {
     const average = measure.value(activity.speedMps);
-    charts.push(lapProfile({
-      title: `${measure.name} by lap`, unit: `${measure.unit}${measure.reverse ? ', faster is higher' : ''}`,
-      laps: stretches.map((stretch, index) => ({ ...stretch, value: speeds[index] })),
-      group, colourVar, reverse: measure.reverse, formatTick: measure.tick, formatX,
-      reference: average ? { value: average, label: `Average ${measure.format(activity.speedMps)}` } : null,
-      summary: `${measure.name} for each of ${laps.length} laps, drawn as wide as each lap was long. Average ${measure.format(activity.speedMps) || 'not known'}. The lap table below has every value.`,
-    }));
+    charts.push(el('div', { className: 'stack tight' },
+      lapProfile({
+        title: `${measure.name} by lap`, unit: `${measure.unit}${measure.reverse ? ', faster is higher' : ''}`,
+        laps: stretches.map((stretch, index) => ({ ...stretch, value: speeds[index], second: efforts ? efforts[index] : null })),
+        group, colourVar, reverse: measure.reverse, formatTick: measure.tick, formatX,
+        reference: average ? { value: average, label: `Average ${measure.format(activity.speedMps)}` } : null,
+        summary: `${measure.name} for each of ${laps.length} laps, drawn as wide as each lap was long${efforts ? ', with effort pace as a second line' : ''}. Average ${measure.format(activity.speedMps) || 'not known'}. The lap table below has every value.`,
+      }),
+      efforts && el('ul', { className: 'legend' },
+        keyItem('key-sport-line', 'Pace', `sport-${activity.sport}`),
+        keyItem('key-ink', 'Effort pace: pace with the hills taken out'))));
   }
   const rates = laps.map(lap => lap.avgHr);
   if (rates.filter(value => value !== null).length >= 2) {
     charts.push(lapProfile({
       title: 'Heart rate by lap', unit: 'bpm',
       laps: stretches.map((stretch, index) => ({ ...stretch, value: rates[index] })),
-      group, colourVar, formatTick: value => String(Math.round(value)), formatX, xTitle: `Distance, ${distanceUnit}`,
+      group, colourVar, formatTick: value => String(Math.round(value)), formatX, xTitle: extras.length ? undefined : xTitle,
       reference: activity.avgHr ? { value: activity.avgHr, label: `Average ${activity.avgHr} bpm` } : null,
       summary: `Average heart rate for each of ${laps.length} laps. Overall average ${activity.avgHr || 'not known'} beats per minute. The lap table below has every value.`,
     }));
   }
   if (charts.length === 0) return [];
 
+  if (extras.length > 0) {
+    const holder = el('div', {});
+    const draw = key => {
+      const extra = extras.find(entry => entry.key === key) || extras[0];
+      view.extra = extra.key;
+      holder.replaceChildren(lapProfile({
+        title: `${extra.name} by lap`, unit: extra.unit,
+        laps: stretches.map((stretch, index) => ({ ...stretch, value: extra.read(laps[index]) ?? null })),
+        group, colourVar, formatTick: extra.tick || (value => String(Math.round(value))), formatX, xTitle,
+        summary: `${extra.name} for each of ${laps.length} laps. The lap table below has every value.`,
+      }));
+    };
+    const chosen = (extras.find(entry => entry.key === view.extra) || extras[0]).key;
+    draw(chosen);
+    charts.push(el('div', { className: 'stack tight' },
+      extras.length > 1 && segments(extras.map(extra => [extra.key, extra.pick || extra.name]), chosen, draw, 'Third chart'),
+      holder));
+  }
+
   const describe = index => {
     if (index === null) return 'Each lap is drawn as wide as it was long. Touch a chart to read a lap.';
     const lap = laps[index];
     return [
       el('strong', {}, `Lap ${lap.lap}`),
-      ` · ${[formatLapDistance(lap.distanceM), formatClock(lap.timeS), measure.format(lap.speedMps), lap.avgHr && `${lap.avgHr} bpm`,
-        lap.elevGainM !== null && lap.elevGainM !== undefined && `climb ${formatElevation(lap.elevGainM)}`].filter(Boolean).join(' · ')}`,
+      ` · ${[formatLapDistance(lap.distanceM), formatClock(lap.timeS), measure.format(lap.speedMps),
+        efforts && lap.effortSpeedMps && `effort ${measure.format(lap.effortSpeedMps)}`,
+        lap.avgHr && `${lap.avgHr} bpm`,
+        lap.elevGainM !== null && lap.elevGainM !== undefined && `climb ${formatElevation(lap.elevGainM)}`,
+        ...extras.map(extra => (extra.read(lap) ? extra.text(extra.read(lap)) : null))].filter(Boolean).join(' · ')}`,
     ];
   };
-  const readout = el('p', { className: 'readout lap-readout' }, describe(null));
+  const readout = el('p', { className: `readout lap-readout${extras.length ? ' long' : ''}` }, describe(null));
   group.listen(index => readout.replaceChildren(...[describe(index)].flat()));
   return [readout, ...charts];
 }
 
 function lapTable(laps, measure) {
   const climbs = laps.some(lap => lap.elevGainM !== null);
+  const efforts = measure.reverse && laps.some(lap => lap.effortSpeedMps);
+  const extras = LAP_EXTRAS.filter(extra => laps.some(lap => extra.read(lap)));
   const cell = (value, className = '') => el('td', { className }, value ?? '–');
+  const bare = text => text?.replace(/ \D+$/, '');
   return el('div', { className: 'table-scroll' },
     el('table', { className: 'laps' },
       el('thead', {}, el('tr', {},
         el('th', { scope: 'col' }, 'Lap'), el('th', { scope: 'col' }, 'Dist'), el('th', { scope: 'col' }, 'Time'),
-        el('th', { scope: 'col' }, measure.column), el('th', { scope: 'col' }, 'HR'),
-        climbs && el('th', { scope: 'col' }, 'Climb'))),
+        el('th', { scope: 'col' }, measure.column),
+        efforts && el('th', { scope: 'col' }, 'Effort'),
+        el('th', { scope: 'col' }, 'HR'),
+        climbs && el('th', { scope: 'col' }, 'Climb'),
+        extras.map(extra => el('th', { scope: 'col' }, extra.pick || extra.name)))),
       el('tbody', {}, laps.map(lap => el('tr', {},
         el('th', { scope: 'row' }, String(lap.lap)),
-        cell(formatLapDistance(lap.distanceM)?.replace(/ \D+$/, '')),
+        cell(bare(formatLapDistance(lap.distanceM))),
         cell(formatClock(lap.timeS)),
-        cell(measure.format(lap.speedMps)?.replace(/ \D+$/, '')),
+        cell(bare(measure.format(lap.speedMps))),
+        efforts && cell(bare(measure.format(lap.effortSpeedMps))),
         cell(lap.avgHr && String(lap.avgHr)),
-        climbs && cell(lap.elevGainM === null ? null : formatElevation(lap.elevGainM).replace(/ \D+$/, '')))))));
+        climbs && cell(lap.elevGainM === null ? null : bare(formatElevation(lap.elevGainM))),
+        extras.map(extra => cell(extra.read(lap) ? (extra.tick || (value => String(Math.round(value))))(extra.read(lap)) : null)))))));
 }
 
 // Laps as Coros lays them out, for sports without distance. Times are shown as clock times;
@@ -282,40 +340,174 @@ function lapsCard(page, measure) {
     el('h2', {}, 'Laps'),
     laps.every(lap => lap.distanceM > 0) ? lapProfiles(page, measure) : lapLines(page, measure),
     el('p', { className: 'muted small' },
-      `Distance in ${distanceUnit}, ${measure.column.toLowerCase()} in ${measure.unit}, climb in ${distanceUnit === 'mi' ? 'feet' : 'metres'}.`),
+      `Distance in ${distanceUnit}, ${measure.column.toLowerCase()} in ${measure.unit}, climb in ${distanceUnit === 'mi' ? 'feet' : 'metres'}.`
+      + (laps.some(lap => lap.effortSpeedMps) && measure.reverse ? ' Effort is Coros\u2019s effort pace.' : '')
+      + LAP_EXTRAS.filter(extra => laps.some(lap => extra.read(lap))).map(extra => ` ${extra.name} in ${extra.unit}.`).join('')),
     lapTable(laps, measure));
 }
+
+// ── The analysis: hills, drift, form and recovery read together ─────────────
 
 const DRIFT_NEEDS = {
   no_laps: 'Drift needs laps, and this workout has none.',
   too_few_laps: 'Drift needs at least 4 laps to compare the two halves.',
   missing_values: 'Drift needs distance and heart rate on every lap.',
 };
+const DRIFT_HELD_PCT = 5;   // under about 5% is usually read as holding up well
 
-function driftCard({ drift }, measure) {
-  if (drift.pct === null) {
+const size = value => Math.abs(value).toFixed(1);
+const read = (title, ...parts) => el('div', { className: 'read stack tight' }, el('h3', {}, title), ...parts.flat().filter(Boolean));
+const pair = (label, value) => el('li', {}, el('span', {}, label), el('span', {}, value));
+const paceGap = (a, b) => `${formatClock(Math.abs(paceSeconds(a) - paceSeconds(b)))} per ${distanceUnit === 'mi' ? 'mile' : 'kilometre'}`;
+
+// Each read gives { clause, node }: a few words for the card's opening sentence, and the read
+// itself.
+function hillsRead(hills) {
+  if (!hills) return null;
+  const pace = formatPace(hills.speedMps);
+  const effort = formatPace(hills.effortSpeedMps);
+  const gap = paceGap(hills.speedMps, hills.effortSpeedMps);
+  let clause;
+  let text;
+  if (hills.finding === 'cost') {
+    clause = `the hills cost ${gap}`;
+    text = `Your effort was worth ${effort}, ${gap} faster than the ${pace} on the watch. That is what the climbing cost.`;
+  } else if (hills.finding === 'gave') {
+    clause = `the route gave back ${gap}`;
+    text = `Your effort was worth ${effort}, ${gap} slower than the ${pace} on the watch. The descending gave you that.`;
+  } else {
+    clause = 'the route read as flat';
+    text = `Effort pace (${effort}) and pace (${pace}) all but match: the route read as flat.`;
+  }
+  return { clause, node: read('Hills', el('p', {}, text)) };
+}
+
+function driftRead(drift, measure) {
+  if (drift.pct === null) return null;
+  const byEffort = drift.basis === 'effort';
+  const lead = byEffort ? 'With the hills taken out, you' : 'You';
+  let text;
+  if (Math.abs(drift.pct) < 0.05) text = `${lead} covered the same distance per heartbeat in both halves.`;
+  else text = `${lead} covered ${size(drift.pct)}% ${drift.pct > 0 ? 'less' : 'more'} distance per heartbeat in the second half than in the first.`;
+
+  let clause = 'heart rate held';
+  if (drift.pct >= DRIFT_HELD_PCT) clause = `heart rate drifted ${size(drift.pct)}%`;
+  else if (drift.pct <= -DRIFT_HELD_PCT) clause = 'each heartbeat took you further as it went on';
+
+  const half = (label, part) => pair(label, `${byEffort ? 'effort ' : ''}${measure.format(part.speedMps)} at ${part.avgHr} bpm`);
+  const power = drift.power;
+  let powerText = null;
+  if (power) {
+    const amount = Math.abs(power.pct) < 0.05 ? 'the same power' : `${size(power.pct)}% ${power.pct > 0 ? 'less' : 'more'} power`;
+    const halves = `${power.first.powerW} W at ${power.first.avgHr} bpm, then ${power.second.powerW} W at ${power.second.avgHr} bpm`;
+    powerText = drift.powerAgrees
+      ? `Power agrees: ${amount} per heartbeat in the second half (${halves}).`
+      : `Power reads differently: ${amount} per heartbeat in the second half (${halves}). With the two apart, treat this one as unclear.`;
+  }
+  return {
+    clause,
+    node: read('Heart-rate drift',
+      el('p', {}, el('strong', { className: 'read-figure' }, `${drift.pct > 0 ? '+' : (drift.pct < 0 ? '−' : '')}${size(drift.pct)}%`), ` ${text}`),
+      el('ul', { className: 'counts' }, half('First half', drift.first), half('Second half', drift.second)),
+      powerText && el('p', {}, powerText),
+      el('p', { className: 'muted small' }, byEffort
+        ? 'Worked out from effort pace, so a climb in one half does not count as fading. Under about 5% is usually read as holding up well; stops and intervals still move this number.'
+        : 'On a steady effort, under about 5% is usually read as holding up well; more suggests the effort got harder to hold '
+          + '(fatigue, heat, fuelling). Hills, stops and intervals move this number too, so it says most about steady sessions.')),
+  };
+}
+
+function formRead(form) {
+  if (!form) return null;
+  const changes = [
+    form.cadence.pct <= -2 && `cadence fell ${size(form.cadence.pct)}%`,
+    form.ground && form.ground.pct >= 3 && `ground time rose ${size(form.ground.pct)}%`,
+  ].filter(Boolean).join(' and ');
+  const held = form.ground ? 'cadence and ground time held' : 'cadence held';
+  const effort = form.effortBasis === 'effort' ? 'effort' : 'pace';
+  const texts = {
+    held: ['form held', `Form held: at the same ${effort} in both halves, ${held}.`],
+    slipped: ['form slipped in the second half', `Form slipped: at the same ${effort}, ${changes} in the second half.`],
+    pushed: ['you ran the second half harder', changes
+      ? `You ran the second half ${size(form.effortPct)}% harder by ${effort}, yet ${changes}.`
+      : `You ran the second half ${size(form.effortPct)}% harder by ${effort}, and ${held}.`],
+    slowed: ['you eased off in the second half', `You eased off ${size(form.effortPct)}% in the second half by ${effort}; ${held}.`],
+    slowed_and_slipped: ['you slowed, and form went with it', `You slowed ${size(form.effortPct)}% in the second half by ${effort}, and ${changes}.`],
+  };
+  const [clause, text] = texts[form.verdict];
+
+  const cadenceRange = form.cadenceRange && `${Math.round(form.cadenceRange.low)} to ${Math.round(form.cadenceRange.high)} spm`;
+  const strideRange = form.strideRange && `${strideValue(form.strideRange.low).toFixed(2)} to ${formatStride(form.strideRange.high)}`;
+  const drivers = {
+    stride: `Your changes of pace came from stride length (${strideRange} across laps); cadence stayed within ${cadenceRange}.`,
+    cadence: `Your changes of pace came from cadence (${cadenceRange} across laps); stride length stayed within ${strideRange}.`,
+    both: `You changed pace with both cadence (${cadenceRange} across laps) and stride length (${strideRange}).`,
+  };
+  const arrow = (first, second, format) => `${format(first)} → ${format(second)}`;
+  return {
+    clause,
+    node: read('Form',
+      el('p', {}, text),
+      form.driver && el('p', {}, drivers[form.driver]),
+      el('p', { className: 'muted small' }, 'First half → second half'),
+      el('ul', { className: 'counts' },
+        pair('Cadence', arrow(form.cadence.first, form.cadence.second, value => `${Math.round(value)}`) + ' spm'),
+        form.stride && pair('Stride length', `${arrow(form.stride.first, form.stride.second, value => strideValue(value).toFixed(2))} ${strideUnit}`),
+        form.ground && pair('Ground time', `${arrow(form.ground.first, form.ground.second, value => `${Math.round(value)}`)} ms`)),
+      form.stride && el('p', { className: 'muted small' }, 'Stride length follows the slope as well as the effort, so it is shown here and not judged.')),
+  };
+}
+
+function recoveryRead(recovery, activity) {
+  if (!recovery) return null;
+  const text = `Heart rate fell ${recovery.dropOne} bpm in the first minute after you stopped`
+    + `${recovery.dropTwo !== null ? `, ${recovery.dropTwo} bpm by the second` : ''}.`;
+  const samples = recovery.samples;
+  const stamp = index => `${Math.floor((index + 1) / 60)}:${String((index + 1) % 60).padStart(2, '0')}`;
+  const chart = samples.length >= 30 && lineChart({
+    name: 'Heart rate', labels: samples.map((unused, index) => stamp(index)), values: samples,
+    colourVar: `--sport-${activity.sport}`,
+    formatTick: value => String(Math.round(value)),
+    formatValue: value => `${Math.round(value)} bpm`,
+    tooltipTitle: index => `${stamp(index)} after stopping`,
+    xTitle: 'Minutes after stopping', tickEvery: 30,
+    summary: `Heart rate for ${samples.length} seconds after the workout was stopped, from ${recovery.startHr} beats per minute. The list above has the readings at one and two minutes.`,
+  });
+  return {
+    clause: `heart rate came down ${recovery.dropOne} bpm in the first minute`,
+    node: read('Recovery',
+      el('p', {}, text),
+      el('ul', { className: 'counts' },
+        pair('At the stop', `${recovery.startHr} bpm`),
+        pair('After 1 minute', `${recovery.oneMinHr} bpm`),
+        recovery.twoMinHr !== null && pair('After 2 minutes', `${recovery.twoMinHr} bpm`)),
+      chart,
+      el('p', { className: 'muted small' },
+        'A faster fall generally goes with better fitness and a fresher body. Walking on after stopping the watch slows it, so compare like with like.')),
+  };
+}
+
+function analysisCard({ analysis, activity }, measure, moving) {
+  const reads = [hillsRead(analysis.hills), driftRead(analysis.drift, measure), formRead(analysis.form), recoveryRead(analysis.recovery, activity)]
+    .filter(Boolean);
+  if (reads.length === 0) {
+    if (!moving) return null;
     return el('section', { className: 'card stack' },
       el('h2', {}, 'Heart-rate drift'),
-      el('p', { className: 'muted' }, DRIFT_NEEDS[drift.reason] || DRIFT_NEEDS.no_laps));
+      el('p', { className: 'muted' }, DRIFT_NEEDS[analysis.drift.reason] || DRIFT_NEEDS.no_laps));
   }
-  const size = Math.abs(drift.pct).toFixed(1);
-  let headline;
-  if (Math.abs(drift.pct) < 0.05) headline = 'You covered the same distance per heartbeat in both halves.';
-  else if (drift.pct > 0) headline = `You covered ${size}% less distance per heartbeat in the second half than in the first.`;
-  else headline = `You covered ${size}% more distance per heartbeat in the second half than in the first.`;
-
-  const half = (label, part) => el('li', {}, el('span', {}, label),
-    el('span', {}, `${measure.format(part.speedMps)} at ${part.avgHr} bpm`));
-
-  return el('section', { className: 'card stack' },
-    el('h2', {}, 'Heart-rate drift'),
-    el('p', { className: 'hero drift' },
-      el('strong', {}, `${drift.pct > 0 ? '+' : (drift.pct < 0 ? '−' : '')}${size}%`)),
-    el('p', {}, headline),
-    el('ul', { className: 'counts' }, half('First half', drift.first), half('Second half', drift.second)),
-    el('p', { className: 'muted small' },
-      'On a steady effort, under about 5% is usually read as holding up well; more suggests the effort got harder to hold '
-      + '(fatigue, heat, fuelling). Hills, stops and intervals move this number too, so it says most about steady sessions.'));
+  if (reads.length === 1) {
+    const [only] = reads;
+    only.node.querySelector('h3').remove();
+    return el('section', { className: 'card stack' }, el('h2', {}, analysis.recovery ? 'Recovery' : (analysis.hills ? 'Hills' : 'Heart-rate drift')), only.node);
+  }
+  // The opening line: each read in a few words, a sentence apiece.
+  const opening = reads.map(entry => `${entry.clause[0].toUpperCase()}${entry.clause.slice(1)}.`).join(' ');
+  return el('section', { className: 'card stack analysis' },
+    el('h2', {}, 'How it went'),
+    el('p', { className: 'lead' }, opening),
+    reads.map(entry => entry.node),
+    moving && analysis.drift.pct === null && el('p', { className: 'muted small' }, DRIFT_NEEDS[analysis.drift.reason] || DRIFT_NEEDS.no_laps));
 }
 
 function similarCard({ activity, similar }, measure) {
@@ -336,11 +528,27 @@ function similarCard({ activity, similar }, measure) {
       same ? 'the same' : `${measure.difference(c.speedMps, c.usualSpeedMps)} ${measure.faster(c.speedMps, c.usualSpeedMps) ? 'faster' : 'slower'}`,
       measure.name]);
   }
+  const byEffort = Boolean(c.effortSpeedMps && c.usualEffortSpeedMps);
+  if (byEffort) {
+    const same = formatPace(c.effortSpeedMps) === formatPace(c.usualEffortSpeedMps);
+    lines.push(['This workout', formatPace(c.effortSpeedMps), 'Usual', formatPace(c.usualEffortSpeedMps),
+      same ? 'the same' : `${measure.difference(c.effortSpeedMps, c.usualEffortSpeedMps)} ${c.effortSpeedMps > c.usualEffortSpeedMps ? 'faster' : 'slower'}`,
+      'Effort pace']);
+  }
   if (c.avgHr && c.usualAvgHr) {
     const gap = c.avgHr - c.usualAvgHr;
     lines.push(['This workout', `${c.avgHr} bpm`, 'Usual', `${c.usualAvgHr} bpm`,
       gap === 0 ? 'the same' : `${Math.abs(gap)} bpm ${gap > 0 ? 'higher' : 'lower'}`, 'Avg HR']);
   }
+  const plain = (label, mine, usual, unit, digits = 0) => {
+    if (!mine || !usual) return;
+    const gap = Number((mine - usual).toFixed(digits));
+    lines.push(['This workout', `${mine.toFixed(digits)} ${unit}`, 'Usual', `${usual.toFixed(digits)} ${unit}`,
+      gap === 0 ? 'the same' : `${Math.abs(gap).toFixed(digits)} ${unit} ${gap > 0 ? 'higher' : 'lower'}`, label]);
+  };
+  plain('Cadence', c.cadence, c.usualCadence, 'spm');
+  plain('Stride', strideValue(c.strideM), strideValue(c.usualStrideM), strideUnit, 2);
+  plain('Power', c.powerW, c.usualPowerW, 'W');
   if (c.load && c.usualLoad) {
     const gap = c.load - c.usualLoad;
     lines.push(['This workout', String(c.load), 'Usual', String(c.usualLoad),
@@ -349,14 +557,19 @@ function similarCard({ activity, similar }, measure) {
 
   return el('section', { className: 'card stack' },
     el('h2', {}, 'Similar workouts'),
-    el('p', { className: 'muted small' }, `${intro} "Usual" is the average of the ${similar.items.length === 1 ? 'one' : similar.items.length} listed.`),
+    el('p', { className: 'muted small' }, `${intro} "Usual" is the average of the ${similar.items.length === 1 ? 'one' : similar.items.length} listed.`
+      + (byEffort ? ' Effort pace takes the hills out, so it is the fairer line to compare.' : '')),
     lines.length > 0 && el('div', { className: 'table-scroll' }, el('table', { className: 'compare' },
       el('thead', {}, el('tr', {},
         el('td', {}), el('th', { scope: 'col' }, 'This one'), el('th', { scope: 'col' }, 'Usual'), el('th', { scope: 'col' }, 'Difference'))),
       el('tbody', {}, lines.map(([, mine, , usual, difference, label]) => el('tr', {},
         el('th', { scope: 'row' }, label), el('td', {}, mine), el('td', {}, usual), el('td', {}, difference)))))),
     el('ul', { className: 'activities' }, similar.items.map(item => el('li', {},
-      activityLink({ ...item, sportName: measure.format(item.distanceM && item.durationS ? item.distanceM / item.durationS : null) },
+      activityLink({
+        ...item,
+        sportName: [measure.format(item.distanceM && item.durationS ? item.distanceM / item.durationS : null),
+          item.effortSpeedMps && `effort ${formatPace(item.effortSpeedMps)}`].filter(Boolean).join(', '),
+      },
         formatDay(item.day, { month: 'short', day: 'numeric', year: 'numeric' }))))));
 }
 
@@ -386,7 +599,7 @@ export async function activity(id, { back }) {
     backButton,
     summaryCard(page, measure),
     page.climbs ? climbsCard(page) : lapsCard(page, measure),
-    moving && driftCard(page, measure),
+    analysisCard(page, measure, moving),
     similarCard(page, measure),
     downloadCard(id),
   ].filter(Boolean);

@@ -19,6 +19,8 @@
 //   listActivities({ from })     stored activities from that day on, oldest first
 //   getActivity(id)              one activity with everything stored about it, or null
 //   getLaps(id) / saveLaps(id, data)   an activity's lap response, kept whole
+//   saveActivityDetail(id, { recovery })   the recovery heart rate after a workout (null: none)
+//   getSummaries(ids)            [{ label_id, summary }] for those activities
 //   upsertDaily(rows)            add or refresh per-day values; only the given columns change
 //   listDaily({ from })          stored per-day values from that day on, oldest first
 //   stats()                      counts for the Settings screen
@@ -90,6 +92,8 @@ export function createUnavailableDb(message) {
     getActivity: fail,
     getLaps: fail,
     saveLaps: fail,
+    saveActivityDetail: fail,
+    getSummaries: fail,
     upsertDaily: fail,
     listDaily: fail,
     stats: fail,
@@ -145,7 +149,7 @@ export function createMemoryDb() {
       let added = 0;
       for (const row of rows) {
         if (!activities.has(row.label_id)) added += 1;
-        activities.set(row.label_id, { summary_tries: 0, summary_at: null, ...activities.get(row.label_id), ...row });
+        activities.set(row.label_id, { summary_tries: 0, summary_at: null, recovery: null, detail_at: null, ...activities.get(row.label_id), ...row });
       }
       return { added };
     },
@@ -188,6 +192,14 @@ export function createMemoryDb() {
     },
     async saveLaps(labelId, data) {
       laps.set(labelId, structuredClone(data));
+    },
+    async saveActivityDetail(labelId, { recovery }) {
+      const row = activities.get(labelId);
+      if (row) Object.assign(row, { recovery: recovery ? structuredClone(recovery) : null, detail_at: new Date().toISOString() });
+    },
+    async getSummaries(ids) {
+      return ids.filter(id => activities.has(id))
+        .map(id => ({ label_id: id, summary: structuredClone(activities.get(id).summary ?? null) }));
     },
 
     async upsertDaily(rows) {
@@ -389,6 +401,16 @@ export function createSupabaseDb(client) {
     async saveLaps(labelId, data) {
       done(await client.from('activity_laps')
         .upsert({ label_id: labelId, data, fetched_at: new Date().toISOString() }, { onConflict: 'label_id' }), 'save laps');
+    },
+    async saveActivityDetail(labelId, { recovery }) {
+      const now = new Date().toISOString();
+      done(await client.from('activities').update({ recovery: recovery ?? null, detail_at: now, updated_at: now })
+        .eq('label_id', labelId), 'save a recovery reading');
+    },
+    async getSummaries(ids) {
+      const safeIds = ids.filter(id => /^\d+$/.test(id));
+      if (safeIds.length === 0) return [];
+      return done(await client.from('activities').select('label_id, summary').in('label_id', safeIds), 'read activity summaries');
     },
 
     async listDaily({ from = '0001-01-01' } = {}) {

@@ -6,6 +6,7 @@
 
 import {
   api, el, addDays, formatDate, formatDay, formatDuration, formatPace, formatSpeed, distanceUnit, localToday, plural,
+  segments, keyItem,
 } from '../api.js';
 import { chartGroup, stackedBars, scatterTrend } from '../charts.js';
 
@@ -16,22 +17,6 @@ const RANGES = [[13, '3 months'], [26, '6 months'], [53, '12 months']];
 const shortDay = day => formatDay(day, { month: 'short', day: 'numeric' });
 const hoursText = minutes => formatDuration(minutes * 60);
 const dayNumber = day => Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8, 10))) / 86_400_000;
-
-function segments(options, current, onPick, label) {
-  const buttons = options.map(([value, text]) => {
-    const button = el('button', { type: 'button', className: 'segment' }, text);
-    button.setAttribute('aria-pressed', String(value === current));
-    button.addEventListener('click', () => {
-      for (const other of buttons) other.setAttribute('aria-pressed', String(other === button));
-      onPick(value);
-    });
-    return button;
-  });
-  return el('div', { className: `segments ${options.length === 3 ? 'three' : ''}`.trim(), role: 'group', ariaLabel: label }, buttons);
-}
-
-const keyItem = (className, text, sport = '') => el('li', {},
-  el('span', { className: `key ${className} ${sport}`.trim(), ariaHidden: 'true' }), text);
 
 // ── Training time ───────────────────────────────────────────────────────────
 

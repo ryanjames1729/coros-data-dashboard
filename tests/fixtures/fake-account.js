@@ -28,6 +28,9 @@ const SPORTS = [
   [402, 'Strength', 'Home Gym'],
 ];
 
+// Runs and hikes: the sports Coros adds effort pace, cadence, stride length and power for.
+const onFoot = activity => [100, 104].includes(activity.sportType) && Boolean(activity.distanceKm);
+
 const clock = seconds => {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
@@ -121,6 +124,10 @@ export function createFakeAccount({ today = '2030-03-10', firstDay = '2028-01-01
             `Calories: ${a.calories} kcal`,
             `Average Heart Rate: ${a.avgHr} bpm`,
             a.sportType === 801 && 'Total Ascent: 21 m',
+            onFoot(a) && `Adjusted Pace: ${clock(Math.round((a.durationS / a.distanceKm) * 0.96))} /km`,
+            onFoot(a) && `Average Cadence: ${168 + (a.avgHr % 9)} spm`,
+            onFoot(a) && `Average Stride Length: ${((Number(a.distanceKm) * 1000 * 60) / a.durationS / (168 + (a.avgHr % 9))).toFixed(2)} m`,
+            onFoot(a) && `Average Power: ${210 + (a.avgHr % 50)} W`,
             a.distanceKm && `Elevation Gain / Loss: ${a.trainingLoad * 2} m / ${a.trainingLoad * 2 - 5} m`,
             `Training Load: ${a.trainingLoad}`,
             'Aerobic TE: 2.9', 'Anaerobic TE: 0.4', 'Training Focus: Base',
@@ -147,11 +154,27 @@ export function createFakeAccount({ today = '2030-03-10', firstDay = '2028-01-01
             lengths.forEach((km, index) => {
               const time = Number(((a.durationS * weights[index]) / weightSum).toFixed(2));
               elapsed += time;
-              laps.push({
+              const lap = {
                 lapIndex: index + 1, distance: Math.round(km * 100_000), time, totalLength: Number(elapsed.toFixed(2)),
                 avgSpeedV2: Math.round((km / time) * 3600 * 100), avgHr: a.avgHr - 6 + index, maxHr: a.avgHr + index + 5,
                 elevGain: 4 + (index % 3) * 3, totalDescent: 3 + (index % 2) * 4, mode: a.sportType,
-              });
+              };
+              // On foot, Coros adds effort pace (seconds per kilometre), power, cadence and
+              // stride length (centimetres). Ground time (milliseconds) comes with a road run
+              // and not with a hike, the way a real trail run leaves it out.
+              if (onFoot(a)) {
+                const pace = time / km;
+                const cadence = 172 + (index % 4) - Math.floor(index / 6);
+                Object.assign(lap, {
+                  avgPace: Math.round(pace),
+                  adjustedPace: Math.round(pace * (1 - (lap.elevGain - lap.totalDescent) * 0.006)),
+                  avgPower: 230 + (a.avgHr % 40) + (index % 5) * 3,
+                  avgCadence: cadence, maxCadence: cadence + 8,
+                  avgStrideLength: Math.round((km * 1000 * 60 * 100) / time / cadence),
+                });
+                if (a.sportType === 100) lap.groundTime = 228 + index * 2;
+              }
+              laps.push(lap);
             });
           }
           // Climbing: a lap per attempt, with a column only that sport has. The column here is
@@ -188,6 +211,11 @@ export function createFakeAccount({ today = '2030-03-10', firstDay = '2028-01-01
               { name: 'lapIndex', label: 'Lap' }, { name: 'distance', label: 'Distance (cm)' }, { name: 'time', label: 'Time' },
               { name: 'avgHr', label: 'Avg. HR' }, { name: 'maxHr', label: 'Max Heart Rate' },
               { name: 'exampleExtra', label: 'Example extra' }, { name: 'avgPower', label: 'Avg. Power' },
+              ...(onFoot(a) ? [
+                { name: 'avgPace', label: 'Avg. Pace' }, { name: 'groundTime', label: 'Ground Time' },
+                { name: 'avgCadence', label: 'Avg. Cadence' }, { name: 'maxCadence', label: 'Max. Cadence' },
+                { name: 'avgStrideLength', label: 'Avg. Stride Length' }, { name: 'adjustedPace', label: 'Effort Pace' },
+              ] : []),
             ],
             lapGroups: [
               ...(laps.length ? [{ type: 2, fastLapIndexList: [], laps }] : []),
@@ -200,7 +228,18 @@ export function createFakeAccount({ today = '2030-03-10', firstDay = '2028-01-01
         case 'queryActivityDetail': {
           const a = account.find(args.labelId);
           if (!a) return null;
-          return [`Activity detail ${a.labelId} (${a.sportName})`, 'Devices: Made-up Watch, type 1', 'Gear: not available'].join('\n');
+          // Heart rate after stopping: a quick fall that levels off, one reading a second for
+          // two minutes. Sports without distance have none, as Coros reports for a climb.
+          const start = a.avgHr + 6;
+          const fall = 24 + (a.avgHr % 14);
+          const curve = Array.from({ length: 120 }, (unused, second) => Math.round(start - fall * (1 - Math.exp(-(second + 1) / 45))));
+          return [
+            `Activity detail ${a.labelId} (${a.sportName})`, 'Devices: Made-up Watch, type 1', 'Gear: not available',
+            'Weather: not recorded',
+            a.distanceKm
+              ? `Recovery heart rate: stopped ${a.day} 07:00:00 +00:00, ${start} → ${curve[119]} bpm; 1 min ${curve[59]} bpm, 2 min ${curve[119]} bpm (120 samples)\n  Seconds 1–120 (bpm): ${curve.join(' ')}`
+              : 'Recovery heart rate: not available',
+          ].join('\n');
         }
 
         case 'queryDailyHealthData': {

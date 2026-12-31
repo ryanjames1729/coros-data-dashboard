@@ -15,6 +15,9 @@ Ideas that came up during the build and are not in [SCOPE.md](SCOPE.md). None of
 - **More of what Coros sends for a run.** Left out of the run analysis (M10, M11) because
   Ryan did not ask for them: stride ratio, stride height, form power, leg stiffness,
   left/right balance, landing angle and ground reaction force.
+- **How each climb was sent.** Coros's activity detail gives each climb's style in words
+  (onsight, redpoint, attempt) and its falls. The lap table only has a code number for
+  style, which is why that column was dropped in M7.
 - **Weather beside the workout.** Coros sends temperature, humidity and wind with each
   workout. Heat raises heart rate at the same pace, so it could explain some drift and some
   slow days.

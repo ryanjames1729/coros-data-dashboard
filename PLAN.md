@@ -15,8 +15,8 @@ himself, and the build stops after each for his go-ahead.
 - [x] M7 Over-reaching status and email
 - [x] M8 Hardening and handover
 - [x] M9 Chart upgrade (asked for by Ryan on 2026-12-31), then the Phase 4 review
-- [ ] M10 Run and ride analysis on the workout page (waiting for Ryan's approval)
-- [ ] M11 Zones, and comparisons across runs (waiting for Ryan's approval)
+- [x] M10 Run and ride analysis on the workout page (approved 2026-12-31; built and tested with made-up data and checked privately against Ryan's two run files; Ryan to run acceptance check 9)
+- [ ] M11 Zones, and comparisons across runs (approved 2026-12-31)
 
 ## How it fits together
 
@@ -406,6 +406,15 @@ that reads them together, the way heart-rate drift does.
   width: no sideways scrolling, no console errors, the chooser and touch readouts work. The
   figures checked privately against Ryan's two run files. Then Ryan runs acceptance check 9.
 - **Routing:** sonnet, medium effort, main thread
+- **As built (2026-12-31):** 17 files against about 15 planned. 253 tests pass. On Ryan's two runs the
+  effort pace, cadence, stride length, power and recovery figures match what Coros reports
+  for them. Two things differ from the plan as written:
+  - Power is not a read of its own. It sits inside the drift read as the cross-check, so the
+    card has four reads and not five figures side by side.
+  - Stride length is shown in the form read but not judged, because it follows the slope as
+    much as the effort. Form is judged on cadence and ground time at the same effort.
+  - Also fixed on the way: Home printed the word "null" above the status card when nothing
+    needed doing, and Settings printed "false" while Coros was not connected.
 
 ### M11 Zones, and comparisons across runs
 

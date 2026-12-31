@@ -303,11 +303,14 @@ test('laps are fetched the first time a workout is opened, then kept', async () 
   const first = await reader.load(withDistance.label_id);
   assert.equal(first.notice, null);
   assert.ok(first.lapData.lapGroups.length > 0);
-  assert.deepEqual(client.calls.map(call => call.name), ['queryActivityLapData']);
+  assert.deepEqual(client.calls.map(call => call.name), ['queryActivityLapData', 'queryActivityDetail']);
   assert.deepEqual(client.calls[0].args, { labelId: withDistance.label_id, sportType: withDistance.sport_type });
+  assert.ok(first.row.detail_at, 'the recovery reading was asked for and kept');
+  assert.equal(first.row.recovery.samples.length, 120);
+  assert.ok(first.row.recovery.startHr > first.row.recovery.oneMinHr);
 
   await reader.load(withDistance.label_id);
-  assert.equal(client.calls.length, 1, 'the second visit asks Coros nothing');
+  assert.equal(client.calls.length, 2, 'the second visit asks Coros nothing');
   assert.equal(await reader.load('123'), null);
 });
 
@@ -317,7 +320,7 @@ test('a workout the sync has not summarised yet gets its summary on opening', as
   Object.assign(waiting, { summary_at: null, training_load: null, summary: null });   // as if the sync had not reached it
   const reader = createActivityReader({ client, db });
   const found = await reader.load(waiting.label_id);
-  assert.deepEqual(client.calls.map(call => call.name), ['queryActivitySummary', 'queryActivityLapData']);
+  assert.deepEqual(client.calls.map(call => call.name), ['queryActivitySummary', 'queryActivityLapData', 'queryActivityDetail']);
   assert.ok(found.row.summary_at);
   assert.ok(found.row.training_load > 0);
 });
@@ -334,13 +337,15 @@ test('when Coros cannot answer, the stored workout is still shown and Coros is l
   assert.equal(refused.lapData, null);
   assert.equal(refused.row.label_id, target.label_id);
 
+  assert.deepEqual(client.calls.map(call => call.name), ['queryActivityLapData', 'queryActivityDetail']);
+
   account.override = null;
   await reader.load(target.label_id);
-  assert.equal(client.calls.length, 1, 'not asked again straight away');
+  assert.equal(client.calls.length, 2, 'not asked again straight away');
 
   time += RETRY_AFTER_MS;
   const later = await reader.load(target.label_id);
-  assert.equal(client.calls.length, 2);
+  assert.deepEqual(client.calls.slice(2).map(call => call.name), ['queryActivityLapData'], 'only what is still missing');
   assert.ok(later.lapData);
 
   // A dropped connection is reported, not thrown.
@@ -368,7 +373,7 @@ test('two requests for the same workout share one fetch', async () => {
   const target = [...db.activities.values()].find(a => a.summary_at);
   const reader = createActivityReader({ client, db });
   await Promise.all([reader.load(target.label_id), reader.load(target.label_id)]);
-  assert.equal(client.calls.length, 1);
+  assert.deepEqual(client.calls.map(call => call.name), ['queryActivityLapData', 'queryActivityDetail']);
 });
 
 // ── Routes ──────────────────────────────────────────────────────────────────

@@ -83,6 +83,12 @@ create index if not exists activities_local_date on activities (local_date desc)
 
 alter table activities enable row level security;
 
+-- Added with the run analysis (M10): how heart rate fell after the workout was stopped.
+-- { startHr, oneMinHr, twoMinHr, samples: [one reading per second] }, or null when Coros has
+-- none. detail_at says when Coros was asked, so each workout is asked about once.
+alter table activities add column if not exists recovery jsonb;
+alter table activities add column if not exists detail_at timestamptz;
+
 -- One row per day: health, sleep, overnight HRV, training load and recovery.
 create table if not exists daily_metrics (
   day               date primary key,       -- in the account's time zone; sleep by wake-up day

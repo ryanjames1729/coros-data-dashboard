@@ -45,7 +45,7 @@ import { createCorosAuth, DEFAULT_MCP_URL, CALLBACK_PATH } from './src/coros/oau
 import { createCorosClient } from './src/coros/client.js';
 import { runConnectionCheck, summarize, CHECK_SETTING } from './src/coros/check.js';
 import { createSync, loadState } from './src/sync.js';
-import { buildActivity, createActivityReader, SIMILAR_DAYS } from './src/activity.js';
+import { buildActivity, createActivityReader, pickSimilar, SIMILAR_DAYS } from './src/activity.js';
 import { statusFor, replay } from './src/status.js';
 import { createAlerts } from './src/alerts.js';
 import { buildInsights, ratioSeries } from './src/insights.js';
@@ -352,9 +352,12 @@ export function createApp({
         return res.status(404).json({ ok: false, code: 'not_found', error: 'That workout is not stored here.' });
       }
       const rows = await db.listActivities({ from: addDays(found.row.local_date, -SIMILAR_DAYS) });
+      // The similar workouts' own summaries, so runs can be compared by effort pace as well.
+      const picked = pickSimilar(found.row, rows).map(row => row.label_id);
+      const summaries = new Map((picked.length ? await db.getSummaries(picked) : []).map(entry => [entry.label_id, entry.summary]));
       res.json({
         ok: true,
-        ...buildActivity(found.row, { lapData: found.lapData, rows }),
+        ...buildActivity(found.row, { lapData: found.lapData, rows, summaries }),
         notice: found.notice ? { code: found.notice, message: NOTICES[found.notice] } : null,
       });
     } catch (err) { next(err); }

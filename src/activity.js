@@ -1,19 +1,22 @@
-// One workout in depth: its laps, heart-rate drift, and how it compares with similar past
-// workouts.
+// One workout in depth: its laps, the analysis read from them (src/analysis.js), and how it
+// compares with similar past workouts.
 //
 // Everything is worked out in metres, seconds and beats per minute. The screen converts to
 // miles or kilometres. All but the last section is plain arithmetic on stored values; the last
-// section fetches a workout's laps from Coros the first time it is opened.
+// section fetches a workout's laps and recovery heart rate from Coros the first time it is
+// opened.
 
 import { toView, addDays } from './metrics.js';
 import { sportGroup } from '../config/sports.js';
-import { readText, parseActivitySummary, parseLapData } from './coros/parsers.js';
+import { readText, parseActivitySummary, parseLapData, parseActivityDetail } from './coros/parsers.js';
 import { summaryPatch, isResponseProblem } from './sync.js';
+import { analyse, heartRateDrift, MIN_LAPS_FOR_DRIFT } from './analysis.js';
+
+export { heartRateDrift, MIN_LAPS_FOR_DRIFT };
 
 export const SIMILAR_WITHIN = 0.15;      // within 15% of the distance (or of the time)
 export const SIMILAR_LIMIT = 5;
 export const SIMILAR_DAYS = 365;
-export const MIN_LAPS_FOR_DRIFT = 4;
 
 // Columns left out of the table of Coros's own lap columns. Coros sends a climb's style as a
 // code number from 1 to 255 that only its app can turn into words.
@@ -142,62 +145,31 @@ export function readLaps(data, activityDistanceM = null) {
       maxHr: positive(lap.maxHr),
       elevGainM: number(lap.elevGain),
       descentM: number(lap.totalDescent),
+      // What a run adds. Coros sends effort pace in seconds per kilometre, stride length in
+      // centimetres and ground time in milliseconds; a column it leaves out reads as null.
+      effortSpeedMps: positive(lap.adjustedPace) === null ? null : 1000 / lap.adjustedPace,
+      powerW: positive(lap.avgPower),
+      cadence: positive(lap.avgCadence),
+      strideM: positive(lap.avgStrideLength) === null ? null : lap.avgStrideLength / 100,
+      groundMs: positive(lap.groundTime),
     };
   });
   return { laps, maxHr: maxHr ?? (Math.max(0, ...laps.map(lap => lap.maxHr || 0)) || null) };
-}
-
-// ── Heart-rate drift ────────────────────────────────────────────────────────
-
-// Compares the distance covered per heartbeat in the first half of the session (by time) with
-// the second half. A lap that crosses the half-way point is shared out by time.
-//   drift 5 means 5% less distance per heartbeat in the second half.
-// Returns { pct, first, second } or { pct: null, reason }.
-export function heartRateDrift(laps) {
-  const usable = laps.filter(lap => lap.distanceM && lap.timeS && lap.avgHr);
-  if (usable.length < MIN_LAPS_FOR_DRIFT || usable.length < laps.length) {
-    return {
-      pct: null,
-      reason: laps.length === 0 ? 'no_laps'
-        : (usable.length < laps.length ? 'missing_values' : 'too_few_laps'),
-    };
-  }
-  const half = usable.reduce((sum, lap) => sum + lap.timeS, 0) / 2;
-  const halves = [{ distanceM: 0, timeS: 0, beats: 0 }, { distanceM: 0, timeS: 0, beats: 0 }];
-  let elapsed = 0;
-  for (const lap of usable) {
-    const inFirst = Math.max(0, Math.min(lap.timeS, half - elapsed));
-    for (const [index, seconds] of [[0, inFirst], [1, lap.timeS - inFirst]]) {
-      const share = seconds / lap.timeS;
-      halves[index].distanceM += lap.distanceM * share;
-      halves[index].timeS += seconds;
-      halves[index].beats += (lap.avgHr * seconds) / 60;
-    }
-    elapsed += lap.timeS;
-  }
-  const describe = part => ({
-    speedMps: part.distanceM / part.timeS,
-    avgHr: Math.round((part.beats * 60) / part.timeS),
-    metresPerBeat: part.distanceM / part.beats,
-  });
-  const [first, second] = halves.map(describe);
-  const pct = ((first.metresPerBeat - second.metresPerBeat) / first.metresPerBeat) * 100;
-  return { pct: Math.round(pct * 10) / 10, first, second };
 }
 
 // ── Similar past workouts ───────────────────────────────────────────────────
 
 // Earlier workouts of the same Coros sport, within 15% of this one's distance (or of its
 // time, for sports without distance), from the twelve months before it. Newest first.
-export function similarWorkouts(activity, rows) {
+// The rows picked, newest first. `rows` may be the short form the activity list gives.
+export function pickSimilar(activity, rows) {
   const byDistance = positive(activity.distance_m) !== null;
   const mine = byDistance ? activity.distance_m : positive(activity.duration_s);
-  if (mine === null) return { basis: byDistance ? 'distance' : 'duration', items: [], comparison: null };
-
+  if (mine === null) return [];
   const earliest = addDays(activity.local_date, -SIMILAR_DAYS);
   const before = other => other.local_date < activity.local_date
     || (other.local_date === activity.local_date && (other.start_ts || 0) < (activity.start_ts || 0));
-  const items = rows
+  return rows
     .filter(other => other.label_id !== activity.label_id && other.sport_type === activity.sport_type)
     .filter(other => other.local_date >= earliest && before(other))
     .filter(other => {
@@ -206,29 +178,67 @@ export function similarWorkouts(activity, rows) {
     })
     .sort((a, b) => (a.local_date === b.local_date ? (b.start_ts || 0) - (a.start_ts || 0) : (a.local_date < b.local_date ? 1 : -1)))
     .slice(0, SIMILAR_LIMIT);
+}
 
+// `summaries` maps an activity's id to its stored summary lines, for the picked rows. With
+// them, runs are also compared by effort pace, cadence, stride length and power.
+export function similarWorkouts(activity, rows, summaries = new Map()) {
+  const byDistance = positive(activity.distance_m) !== null;
+  const items = pickSimilar(activity, rows);
+  const figures = item => runFigures(item.summary ?? summaries.get(item.label_id));
   return {
     basis: byDistance ? 'distance' : 'duration',
-    items: items.map(toView),
-    comparison: compare(activity, items),
+    items: items.map(item => ({ ...toView(item), effortSpeedMps: figures(item).effortSpeedMps })),
+    comparison: compare(activity, items, figures),
   };
 }
 
 const speedOf = row => (positive(row.distance_m) && positive(row.duration_s) ? row.distance_m / row.duration_s : null);
 const mean = values => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null);
 
+// What a run's summary adds, read from the lines Coros sent ("Adjusted Pace: 5:20 /km").
+//   -> { effortSpeedMps, cadence, strideM, powerW }, each null when the line is absent
+export function runFigures(summary) {
+  const lines = summary && typeof summary === 'object' ? summary : {};
+  const text = label => (typeof lines[label] === 'string' ? lines[label] : '');
+  const pace = text('Adjusted Pace').match(/^(\d+):(\d{2})\s*\/\s*(km|mi)\b/i);
+  const amount = (label, unit) => {
+    const found = text(label).match(new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*${unit}\\b`, 'i'));
+    return found && Number(found[1]) > 0 ? Number(found[1]) : null;
+  };
+  const paceS = pace ? Number(pace[1]) * 60 + Number(pace[2]) : 0;
+  return {
+    effortSpeedMps: paceS > 0 ? (pace[3].toLowerCase() === 'mi' ? 1609.344 : 1000) / paceS : null,
+    cadence: amount('Average Cadence', 'spm'),
+    strideM: amount('Average Stride Length', 'm'),
+    powerW: amount('Average Power', 'W'),
+  };
+}
+
 // This workout against the average of the similar ones.
-function compare(activity, items) {
+function compare(activity, items, figures) {
   if (items.length === 0) return null;
-  const speeds = items.map(speedOf).filter(value => value !== null);
-  const rates = items.map(item => positive(item.avg_hr)).filter(value => value !== null);
-  const loads = items.map(item => positive(item.training_load)).filter(value => value !== null);
+  const known = values => values.filter(value => value !== null);
+  const speeds = known(items.map(speedOf));
+  const rates = known(items.map(item => positive(item.avg_hr)));
+  const loads = known(items.map(item => positive(item.training_load)));
+  const mine = runFigures(activity.summary);
+  const theirs = items.map(figures);
+  const usual = key => mean(known(theirs.map(entry => entry[key])));
   return {
     count: items.length,
     speedMps: speedOf(activity),
     usualSpeedMps: mean(speeds),
+    effortSpeedMps: mine.effortSpeedMps,
+    usualEffortSpeedMps: usual('effortSpeedMps'),
     avgHr: positive(activity.avg_hr),
     usualAvgHr: rates.length ? Math.round(mean(rates)) : null,
+    cadence: mine.cadence,
+    usualCadence: usual('cadence') === null ? null : Math.round(usual('cadence')),
+    strideM: mine.strideM,
+    usualStrideM: usual('strideM'),
+    powerW: mine.powerW,
+    usualPowerW: usual('powerW') === null ? null : Math.round(usual('powerW')),
     load: positive(activity.training_load),
     usualLoad: loads.length ? Math.round(mean(loads)) : null,
   };
@@ -239,16 +249,23 @@ function compare(activity, items) {
 // Summary lines already shown as their own figures; the rest are listed as Coros sent them.
 const SHOWN_ELSEWHERE = /^(workout time|distance|calories|average heart rate|max heart rate|elevation gain( \/ loss)?|elevation loss|training load|aerobic te|anaerobic te|training focus|average (speed|pace)|hardest grade|total ascent)$/i;
 
+// A run's lines that become figures of their own, once read (see runFigures).
+const RUN_LINES = { 'adjusted pace': 'effortSpeedMps', 'average cadence': 'cadence', 'average stride length': 'strideM', 'average power': 'powerW' };
+
 // "54 m" → 54. Coros gives a climbing session's height gained as "Total Ascent".
 const metres = text => {
   const match = typeof text === 'string' ? text.replace(/,/g, '').match(/^(\d+(?:\.\d+)?)\s*m\b/) : null;
   return match ? Number(match[1]) : null;
 };
 
-export function buildActivity(row, { lapData = null, rows = [] } = {}) {
+export function buildActivity(row, { lapData = null, rows = [], summaries = new Map() } = {}) {
   const { laps, maxHr } = lapData ? readLaps(lapData, row.distance_m) : { laps: [], maxHr: null };
   const summary = row.summary && typeof row.summary === 'object' ? row.summary : {};
   const climbs = lapData && sportGroup(row.sport_type) === 'climb' ? readClimbs(lapData) : null;
+  // Laps of a climb or a strength session are not stretches of a route, so only the recovery
+  // reading is read for those.
+  const analysis = analyse(lapData && !climbs ? laps : [], { recovery: row.recovery });
+  const figures = runFigures(summary);
   return {
     activity: {
       ...toView(row),
@@ -263,8 +280,11 @@ export function buildActivity(row, { lapData = null, rows = [] } = {}) {
       anaerobicTe: row.anaerobic_te ?? null,
       trainingFocus: row.training_focus ?? null,
       hasSummary: Boolean(row.summary_at),
+      ...figures,
     },
-    more: Object.entries(summary).filter(([label]) => !SHOWN_ELSEWHERE.test(label)).map(([label, value]) => ({ label, value })),
+    more: Object.entries(summary)
+      .filter(([label]) => !SHOWN_ELSEWHERE.test(label) && (figures[RUN_LINES[label.toLowerCase()]] ?? null) === null)
+      .map(([label, value]) => ({ label, value })),
     laps,
     climbs,
     // Climbing, strength and anything else whose laps are not stretches of distance are shown
@@ -272,8 +292,9 @@ export function buildActivity(row, { lapData = null, rows = [] } = {}) {
     lapsAsSent: laps.length > 0 && (['climb', 'other'].includes(sportGroup(row.sport_type)) || laps.every(lap => lap.distanceM === null))
       ? lapsAsSent(lapData) : null,
     hasLaps: lapData !== null,
-    drift: lapData ? heartRateDrift(laps) : { pct: null, reason: 'no_laps' },
-    similar: similarWorkouts(row, rows),
+    analysis,
+    drift: analysis.drift,
+    similar: similarWorkouts(row, rows, summaries),
   };
 }
 
@@ -281,9 +302,11 @@ export function buildActivity(row, { lapData = null, rows = [] } = {}) {
 
 export const RETRY_AFTER_MS = 60 * 60_000;
 
-// Reads one activity with its laps. Laps (and the summary, if the sync has not reached it yet)
-// are fetched from Coros the first time the activity is opened, then kept. Two read-only calls
-// at most; after a failure Coros is not asked again about that activity for an hour.
+// Reads one activity with its laps. Laps, the recovery heart rate (and the summary, if the
+// sync has not reached it yet) are fetched from Coros the first time the activity is opened,
+// then kept. Three read-only calls at most; after a failure Coros is not asked again about
+// that activity for an hour. A missing recovery reading is never reported as a problem: the
+// page simply leaves that read out.
 //   load(id) -> null, or { row, lapData, notice }
 //   notice: null | 'not_connected' | 'unavailable' | 'unreachable' | 'storage'
 export function createActivityReader({ client, db, now = Date.now }) {
@@ -302,6 +325,9 @@ export function createActivityReader({ client, db, now = Date.now }) {
             if (what === 'summary') {
               const summary = parseActivitySummary(readText(await session.callTool('queryActivitySummary', args)));
               await db.saveActivitySummary(row.label_id, summaryPatch(summary));
+            } else if (what === 'detail') {
+              const detail = parseActivityDetail(readText(await session.callTool('queryActivityDetail', args)));
+              await db.saveActivityDetail(row.label_id, { recovery: detail.recovery });
             } else {
               await db.saveLaps(row.label_id, parseLapData(readText(await session.callTool('queryActivityLapData', args))));
             }
@@ -309,7 +335,7 @@ export function createActivityReader({ client, db, now = Date.now }) {
           } catch (err) {
             if (!isResponseProblem(err)) throw err;
             failedAt.set(`${row.label_id}:${what}`, now());
-            notice = 'unavailable';
+            if (what !== 'detail') notice = 'unavailable';
           }
         }
       });
@@ -334,15 +360,20 @@ export function createActivityReader({ client, db, now = Date.now }) {
       console.error(`Could not read stored laps: ${err.message}`);
       return { row, lapData: null, notice: 'storage' };
     }
-    const missing = [!row.summary_at && 'summary', lapData === null && 'laps'].filter(Boolean);
+    // The recovery reading has its own columns. Until they exist in the database it could not
+    // be kept, so it is not asked for.
+    const canKeepDetail = 'detail_at' in row;
+    const needed = [!row.summary_at && 'summary', lapData === null && 'laps'].filter(Boolean);
+    const missing = [...needed, canKeepDetail && !row.detail_at && 'detail'].filter(Boolean);
     const wants = missing.filter(what => mayAsk(`${labelId}:${what}`));
-    if (wants.length === 0) return { row, lapData, notice: missing.length ? 'unavailable' : null };
+    if (wants.length === 0) return { row, lapData, notice: needed.length ? 'unavailable' : null };
 
     if (!loading.has(labelId)) {
       loading.set(labelId, fetchMissing(row, wants).finally(() => loading.delete(labelId)));
     }
     const notice = await loading.get(labelId);
-    return { row: await db.getActivity(labelId), lapData: await db.getLaps(labelId), notice };
+    // With only the recovery reading outstanding, the page is whole without it.
+    return { row: await db.getActivity(labelId), lapData: await db.getLaps(labelId), notice: needed.length ? notice : null };
   }
 
   // Coros's own answers about one workout, word for word, as a file to look at when the page

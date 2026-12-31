@@ -258,6 +258,8 @@ export function chartGroup() {
       if (index === group.selected) return;
       group.selected = index;
       for (const member of members) {
+        // A chart that has been swapped off the page (a chooser picked another) is dropped.
+        if (member.chart && !(member.chart.canvas && member.chart.canvas.isConnected)) { members.delete(member); continue; }
         if (member.readout) member.readout.replaceChildren(...[member.spec.readout(index)].flat().filter(Boolean));
         if (member.chart) {
           member.chart.$selected = index;
@@ -358,7 +360,10 @@ function lineSettings(spec) {
         layout: { padding: { top: 6, right: 4 } },
         scales: {
           x: xAxis(c, {
-            ticks: { autoSkipPadding: 12 },
+            // `tickEvery` labels every so-manieth point (the 30th, 60th, …) and no others.
+            ticks: spec.tickEvery
+              ? { autoSkip: false, callback: (value, index) => ((index + 1) % spec.tickEvery === 0 ? spec.labels[index] : null) }
+              : { autoSkipPadding: 12 },
             title: spec.xTitle ? { display: true, text: spec.xTitle, color: c.muted, font: { size: 11 } } : undefined,
           }),
           y: yAxis(c, spec, { reverse: Boolean(spec.reverse) }),
@@ -385,7 +390,7 @@ function lineSettings(spec) {
 
 // lineChart(spec) → a <figure> to place on the page.
 //   spec: { name, labels, values, formatTick, formatValue, tooltipTitle, summary,
-//           colourVar?, reverse?, xTitle?, reference?: { value, label } }
+//           colourVar?, reverse?, xTitle?, tickEvery?, reference?: { value, label } }
 // `summary` is the chart in one sentence, for screen readers; a table nearby has every value.
 export function lineChart(spec) {
   const { canvas, status, figure } = frame({ summary: spec.summary });
@@ -662,10 +667,14 @@ export function scatterTrend(spec) {
 function lapSettings(spec) {
   const c = colours(spec);
   // Each lap is a level stretch from where it starts to where it ends.
-  const data = [];
-  spec.laps.forEach(lap => {
-    data.push({ x: lap.from, y: lap.value }, { x: lap.to, y: lap.value });
-  });
+  const steps = read => spec.laps.flatMap(lap => [{ x: lap.from, y: read(lap) }, { x: lap.to, y: read(lap) }]);
+  const line = (data, colour) => ({ data, borderColor: colour, borderWidth: 2, pointRadius: 0, pointHoverRadius: 0, tension: 0, spanGaps: false });
+  const datasets = [line(steps(lap => lap.value), c.series)];
+  // A second measure in the same unit (effort pace beside pace), drawn in the text colour so
+  // the two are told apart by more than hue. The page shows the key.
+  if (spec.laps.some(lap => lap.second !== null && lap.second !== undefined)) {
+    datasets.unshift(line(steps(lap => lap.second ?? null), c.text));
+  }
   const end = spec.laps[spec.laps.length - 1].to;
   return {
     extra: {
@@ -674,7 +683,7 @@ function lapSettings(spec) {
     },
     config: {
       type: 'line',
-      data: { datasets: [{ data, borderColor: c.series, borderWidth: 2, pointRadius: 0, pointHoverRadius: 0, tension: 0, spanGaps: false }] },
+      data: { datasets },
       options: {
         responsive: true,
         maintainAspectRatio: false,
@@ -706,8 +715,9 @@ function lapSettings(spec) {
 
 // lapProfile(spec) → a <figure>. Laps are drawn as wide as they were long, so a short fast
 // repeat and a long recovery look like what they were.
-//   spec: { title, unit, laps: [{ from, to, value | null }], group, colourVar, reverse?,
+//   spec: { title, unit, laps: [{ from, to, value | null, second? }], group, colourVar, reverse?,
 //           formatTick, formatX, xTitle?, reference?: { value, label }, summary }
+// `second` is another measure in the same unit, drawn as a second line on the same axis.
 export function lapProfile(spec) {
   const { canvas, status, figure } = frame(spec, { size: 'short' });
   const member = { spec, readout: null, chart: null };

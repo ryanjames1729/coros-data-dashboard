@@ -297,13 +297,38 @@ top of its section.
 
 ## Workout pages
 
-Tap a workout on Home or in the Calendar to open it. The page shows its figures, pace (speed
-for cycling) and heart rate by lap as two charts and a table, heart-rate drift, and the most
-recent similar workouts.
+Tap a workout on Home or in the Calendar to open it. The page shows its figures, its laps as
+charts and a table, one analysis card (**How it went**), and the most recent similar
+workouts.
 
 - **The lap charts are drawn to scale.** Each lap is as wide as it was long, so a short fast
-  repeat and a long recovery look like what they were. Touch either chart to read that lap's
-  distance, time, pace, heart rate and climb; the same lap is marked on both.
+  repeat and a long recovery look like what they were. Touch any chart to read that lap; the
+  same lap is marked on all of them. A run adds **effort pace** to the pace chart (pace with
+  the hills taken out, as Coros works it out) and a third chart with a chooser: cadence,
+  stride length, ground time or power.
+- **How it went** reads Coros's separate figures together. It opens with one line, then up
+  to four reads. Each appears only when Coros sent its numbers, so a ride or a run recorded
+  without some sensor shows fewer.
+  - **Hills:** effort pace beside the pace on the watch, and what the route cost or gave
+    back. Within 2% the route reads as flat.
+  - **Heart-rate drift:** the distance covered per heartbeat in the first half of the
+    session (by time) against the second half. +5% means 5% less in the second half. For a
+    run it is worked out from effort pace, so a climb in one half does not count as fading.
+    Power per heartbeat is given as a cross-check, and the card says when the two disagree.
+    It needs at least 4 laps with heart rate on each. Rides and hikes without effort pace
+    use real pace; hills, stops and intervals move that number.
+  - **Form:** cadence, stride length and ground time, first half against second half. Form
+    "slipped" means cadence fell 2% or more, or ground time rose 3% or more, at the same
+    effort. It also says whether your changes of pace came from stride length or cadence.
+  - **Recovery:** how far heart rate fell one and two minutes after you stopped the watch,
+    with the curve. Shown for any sport Coros has a reading for.
+
+  The thresholds are starting values, in one place at the top of
+  [`src/analysis.js`](src/analysis.js).
+- **Recovery readings** cost one more read-only request per workout, made the first time it
+  is opened and then kept. They need two new columns: run
+  [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor once more after
+  updating. Until then the page works as before, without the recovery read.
 
 - **Laps** are fetched from Coros the first time a workout is opened and then kept, so the
   first visit takes a moment longer. This needs the `activity_laps` table: run
@@ -318,18 +343,15 @@ recent similar workouts.
   at the foot of the page saves what Coros sends for that workout (three read-only requests). The file holds your
   own data: share it by hand and keep it out of the repository (`*.samplepack.json` is ignored
   by git).
-- **Heart-rate drift** compares the distance covered per heartbeat in the first half of the
-  session (by time) with the second half. +5% means 5% less distance per heartbeat in the
-  second half. It needs at least 4 laps, each with distance and heart rate. Hills, stops and
-  intervals move the number, so it says most about steady sessions.
 - **Similar workouts** are earlier workouts of the same Coros sport within 15% of the distance
   (or of the time, for sports without distance) from the twelve months before, newest five.
-  "Usual" is their average.
-- Units follow the device's region: miles, minutes per mile and feet in the US and UK;
-  kilometres and metres elsewhere. Extra figures under "more figures from Coros" are shown as
+  "Usual" is their average. Runs are also compared by effort pace, cadence, stride length
+  and power, so a hilly run is judged fairly against flat ones.
+- Units follow the device's region: miles, minutes per mile and feet (stride length too) in
+  the US and UK; kilometres and metres elsewhere. Extra figures under "more figures from Coros" are shown as
   Coros reports them.
 
-The logic is in [`src/activity.js`](src/activity.js); the charts use
+The logic is in [`src/activity.js`](src/activity.js) and [`src/analysis.js`](src/analysis.js); the charts use
 [Chart.js](https://www.chartjs.org/) (MIT licence), served from the app's own copy.
 
 **Which version is running?** On Render, the foot of the Settings screen shows the first seven

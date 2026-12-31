@@ -27,6 +27,25 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
+// A row of buttons where one is chosen. options: [[value, text], …]
+export function segments(options, current, onPick, label) {
+  const buttons = options.map(([value, text]) => {
+    const button = el('button', { type: 'button', className: 'segment' }, text);
+    button.setAttribute('aria-pressed', String(value === current));
+    button.addEventListener('click', () => {
+      for (const other of buttons) other.setAttribute('aria-pressed', String(other === button));
+      onPick(value);
+    });
+    return button;
+  });
+  const size = { 3: 'three', 4: 'four' }[options.length] || '';
+  return el('div', { className: `segments ${size}`.trim(), role: 'group', ariaLabel: label }, buttons);
+}
+
+// One entry of a chart's key: a mark and its name.
+export const keyItem = (className, text, sport = '') => el('li', {},
+  el('span', { className: `key ${className} ${sport}`.trim(), ariaHidden: 'true' }), text);
+
 export const formatDate = iso => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 // ── Dates, durations and distances ──────────────────────────────────────────
@@ -93,6 +112,11 @@ export const formatSpeed = speedMps => (speedMps > 0 ? `${speedValue(speedMps).t
 export const formatElevation = metres => (metres === null || metres === undefined
   ? null
   : `${Math.round(useMiles ? metres * 3.28084 : metres).toLocaleString()} ${useMiles ? 'ft' : 'm'}`);
+
+// Stride length: feet alongside miles, metres alongside kilometres.
+export const strideUnit = useMiles ? 'ft' : 'm';
+export const strideValue = metres => (metres > 0 ? (useMiles ? metres * 3.28084 : metres) : null);
+export const formatStride = metres => (metres > 0 ? `${strideValue(metres).toFixed(2)} ${strideUnit}` : null);
 
 export const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 

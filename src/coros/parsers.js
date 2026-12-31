@@ -195,6 +195,32 @@ export function parseLapData(text) {
   return data;
 }
 
+// ── One activity's detail (queryActivityDetail) ─────────────────────────────
+
+// Only the recovery heart rate is read: how heart rate fell once the workout was stopped.
+// Coros gives the reading at stop, after one and two minutes, and one reading per second.
+// → { recovery: { startHr, oneMinHr, twoMinHr, samples: [bpm, …] } | null }
+// recovery is null when Coros has none for the workout ("not available").
+export function parseActivityDetail(text) {
+  const body = unwrap(text);
+  if (!/^Activity detail\b/i.test(body)) {
+    throw new ParseError('activity detail', 'the "Activity detail" heading is missing');
+  }
+  const line = body.match(/^\s*Recovery heart rate:\s*(.+)$/im);
+  if (!line || !/\d/.test(line[1])) return { recovery: null };
+
+  const list = body.match(/^\s*Seconds\s+1\D+\d+\s*\(bpm\):\s*([\d\s]+)$/im);
+  const samples = list ? list[1].trim().split(/\s+/).map(Number).filter(value => value > 0 && value < 260) : [];
+  const read = pattern => { const found = line[1].match(pattern); return found ? Number(found[1]) : null; };
+  const startHr = read(/(\d+)\s*(?:→|->|to)\s*\d+\s*bpm/i) ?? samples[0] ?? null;
+  const oneMinHr = read(/1\s*min\s+(\d+)\s*bpm/i) ?? samples[59] ?? null;
+  const twoMinHr = read(/2\s*min\s+(\d+)\s*bpm/i) ?? samples[119] ?? null;
+  if (startHr === null || oneMinHr === null) {
+    throw new ParseError('activity detail', 'the recovery heart rate is not in the form expected');
+  }
+  return { recovery: { startHr, oneMinHr, twoMinHr, samples } };
+}
+
 // ── Daily health (queryDailyHealthData) ─────────────────────────────────────
 
 // → { restingHr, days: [...] }. restingHr is Coros's current resting heart rate, given once

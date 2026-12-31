@@ -578,3 +578,11 @@ th:first-child { text-align: left; }
 .resp-axis > div { display: flex; justify-content: space-between; }
 .key-resp-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 .key-resp-range { width: 18px; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 30%, var(--surface)); }
+
+/* Workout analysis: several reads in one card. */
+.segments.four { grid-template-columns: repeat(4, 1fr); }
+.segments.four .segment { padding-left: 4px; padding-right: 4px; font-size: 0.85rem; }
+.readout.lap-readout.long { min-height: 5.2em; }
+.analysis .read { padding-top: 14px; border-top: 1px solid var(--line); }
+.read h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.read-figure { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
