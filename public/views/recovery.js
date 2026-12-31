@@ -2,7 +2,7 @@
 // average and its own normal range, under the training load for the same days.
 
 import { api, el, formatDate, formatDay, localToday } from '../api.js';
-import { chartGroup, trendChart } from '../charts.js';
+import { chartGroup, trendChart, dayTicks } from '../charts.js';
 
 // What the viewer was looking at, kept while they move between tabs.
 const view = { range: 90 };
@@ -31,20 +31,6 @@ const FORMATS = {
     range: (low, high) => `${tidy(low)} to ${tidy(high)}`, brief: (low, high) => `${Math.round(low)}–${Math.round(high)}`,
   },
 };
-
-const shortDay = day => formatDay(day, { month: 'short', day: 'numeric' });
-
-// Which days get a label under the charts: Mondays for a month, the 1st and 15th for a
-// quarter, the 1st of every other month for a year.
-function tickLabeller(days) {
-  return index => {
-    const day = days[index];
-    const date = Number(day.slice(8));
-    if (days.length <= 31) return new Date(`${day}T00:00:00Z`).getUTCDay() === 1 ? shortDay(day) : null;
-    if (days.length <= 100) return date === 1 ? shortDay(day) : (date === 15 ? '15' : null);
-    return date === 1 && Number(day.slice(5, 7)) % 2 === 1 ? formatDay(day, { month: 'short' }) : null;
-  };
-}
 
 const STATE_WORDS = { below: 'Below your normal range', within: 'Within your normal range', above: 'Above your normal range' };
 
@@ -87,7 +73,7 @@ function charts(data, range) {
   const cut = list => list.slice(-count);
   const days = cut(data.days);
   const group = chartGroup();
-  const tickLabel = tickLabeller(days);
+  const tickLabel = dayTicks(days);
   const dayName = index => formatDay(days[index], { weekday: 'short', month: 'short', day: 'numeric' });
   const figures = [];
 

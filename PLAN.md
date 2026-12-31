@@ -2,8 +2,8 @@
 
 Status: **approved by Ryan** on 2026-12-30. Scope is in [SCOPE.md](SCOPE.md).
 
-Eight milestones. Each one ends with something Ryan can check himself, and the build stops
-after each for his go-ahead.
+Eight milestones, and a ninth added at Ryan's request after M8. Each one ends with something
+Ryan can check himself, and the build stops after each for his go-ahead.
 
 - [x] M1 Skeleton, password, deployed (live on Render)
 - [x] M2 Coros sign-in and connection check (live sign-in confirmed by Ryan on 2026-12-30; sample pack received, 16 of 16 samples worked)
@@ -12,7 +12,8 @@ after each for his go-ahead.
 - [x] M5 Activity deep-dives (built and tested with made-up data; Ryan to check two real workouts against the Coros app)
 - [x] M6 Recovery trends (built and tested with made-up data; Ryan to check against the Coros app)
 - [x] M7 Over-reaching status and email
-- [x] M8 Hardening and handover, then the Phase 4 review
+- [x] M8 Hardening and handover
+- [x] M9 Chart upgrade (asked for by Ryan on 2026-12-31), then the Phase 4 review
 
 ## How it fits together
 
@@ -26,7 +27,7 @@ Node + Express on Render ── Supabase (tokens, raw responses, tidy tables)
 GitHub Action (hourly): wakes Render, starts a sync, and sends any alert email that is
    ▲                    waiting through Gmail SMTP (changed in M7, see its notes)
    ▲
-Phone or desktop browser: password, then Home / Calendar / Activity / Recovery / Settings
+Phone or desktop browser: password, then Home / Calendar / Activity / Recovery / Insights / Settings
 ```
 
 **Stack.** Node 20 and Express, Supabase, the official MCP client library for the Coros
@@ -314,6 +315,37 @@ current every hour.
   - The README has **Looking after it** and **Troubleshooting** sections.
   - Still open: `main` as the default branch (needs Ryan's go-ahead), and Ryan's run of the
     eight acceptance checks.
+
+### M9 Chart upgrade
+
+Added on 2026-12-31. Ryan asked for time on the graph views before the review: "make the best
+graphic views you can". It adds no new Coros requests and no new stored data; every chart is
+drawn from what M3 already stores. SCOPE.md notes it under must-haves 3, 4 and 5.
+
+- **Files (13):** `src/insights.js` (new), `public/views/insights.js` (new),
+  `tests/insights.test.js` (new), `public/charts.js`, `public/app.js`, `public/app.css`,
+  `public/index.html`, `public/api.js`, `public/views/status.js`, `public/views/activity.js`,
+  `public/views/recovery.js`, `server.js`, `README.md`
+- **Covers:**
+  - A fifth tab, **Insights**: weekly training time by sport with a four-week average;
+    distance per heartbeat for running and cycling, workout by workout, with a six-week
+    median line; and the next morning's HRV and resting heart rate after rest, light,
+    moderate and hard days.
+  - The **load ratio drawn over its yellow and red zones**: the last 8 weeks on the Home
+    status card, the last 12 months on the status screen.
+  - **Lap charts drawn to scale** on workout pages: each lap as wide as it was long, pace and
+    heart rate on one distance axis, one touch reading the lap on both.
+  - One chart toolkit (`public/charts.js`) for all of it: shared selection between charts, a
+    text readout above each chart that follows the finger, a table behind each new chart,
+    colours chosen separately for light and dark.
+  - A fix found on the way: on a phone, lifting the finger cleared the selected day on the
+    Recovery charts straight away. The selection now stays until the next touch elsewhere.
+- **Verified by:** tests for every calculation and the three addresses. A browser run on a
+  made-up year at phone width in light and dark, at 320 pixels and at desktop width: no
+  sideways scrolling, no console errors, readouts follow a touch, charts redraw when the
+  device changes between light and dark. The same screens checked privately on Ryan's own
+  year, which never enters the repository.
+- **Routing:** fable, high effort, main thread (the session Ryan asked in)
 - **Then Phase 4:** one reviewer on opus with fresh context, given SCOPE.md and the diff only.
 
 ## Open decisions

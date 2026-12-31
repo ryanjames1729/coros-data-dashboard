@@ -157,7 +157,7 @@ input[type='password'] {
   bottom: 0;
   z-index: 3;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   height: calc(var(--tabs-height) + var(--safe-bottom));
   padding-bottom: var(--safe-bottom);
   background: var(--surface);
@@ -378,7 +378,7 @@ progress { width: 100%; height: 10px; accent-color: var(--accent); }
     background: var(--bg);
     border-top: 0;
     border-bottom: 1px solid var(--line);
-    grid-template-columns: repeat(4, auto);
+    grid-template-columns: repeat(5, auto);
     gap: 4px;
   }
   .tabs a { grid-auto-flow: column; gap: 8px; padding: 0 14px; font-size: 0.95rem; }
@@ -536,3 +536,45 @@ th:first-child { text-align: left; }
 .view > *, .stack > * { min-width: 0; }
 .strip-wrap, .week-strip { min-width: 0; }
 .strip-months { min-width: 0; overflow: hidden; }
+
+/* Charts: sizes, keys and readouts shared by every screen. */
+
+.chart-plot.tall { height: 210px; }
+.chart-plot.compact { height: 130px; }
+.readout strong { color: var(--text); font-weight: 650; }
+.readout a { color: var(--accent); font-weight: 600; text-decoration: none; }
+.readout.one-line { min-height: 1.3em; }
+.readout.lap-readout { min-height: 2.6em; }
+.chart-head .readout { min-height: 2.6em; }
+.key-swatch { width: 10px; height: 10px; border-radius: 3px; background: var(--sport); }
+.key-partial { background: var(--muted); opacity: 0.5; }
+.key-ink { width: 18px; height: 0; border-top: 2px solid var(--text); }
+.key-sport-line { width: 18px; height: 0; border-top: 2px solid var(--sport); }
+.key-ring { width: 9px; height: 9px; border-radius: 50%; background: color-mix(in srgb, var(--sport) 50%, var(--surface)); border: 1px solid var(--sport); }
+.hero.figure strong { font-size: 2.2rem; font-variant-numeric: tabular-nums; }
+.lead { font-size: 1.05rem; font-weight: 600; }
+.group-head { text-align: left; color: var(--muted); font-size: 0.8rem; padding-top: 14px; }
+
+/* Insights */
+
+.ranged { gap: 12px; }
+
+/* The morning after: one row per kind of day, a dot for the typical morning and a bar for
+   the middle half, either side of a line that marks normal. */
+
+.resp { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.resp-row, .resp-axis { display: grid; grid-template-columns: 84px minmax(0, 1fr) 52px; gap: 10px; align-items: center; }
+.resp-row { min-height: 44px; }
+.resp-name { display: grid; line-height: 1.25; }
+.resp-name strong { font-weight: 600; font-size: 0.95rem; }
+.resp-name span { font-size: 0.78rem; }
+.resp-track { position: relative; height: 44px; background: linear-gradient(var(--muted), var(--muted)) 50% 0 / 1px 100% no-repeat; }
+.resp-row:nth-child(odd) .resp-track { background-color: color-mix(in srgb, var(--line) 35%, transparent); }
+.resp-range { position: absolute; top: 50%; height: 8px; margin-top: -4px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 30%, var(--surface)); }
+.resp-dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface); }
+.resp-value { text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
+.resp-none { font-size: 0.85rem; }
+.resp-axis { font-size: 0.72rem; min-height: 0; }
+.resp-axis > div { display: flex; justify-content: space-between; }
+.key-resp-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.key-resp-range { width: 18px; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 30%, var(--surface)); }

@@ -4,6 +4,7 @@ import { api, el, SignedOut } from './api.js';
 import { home } from './views/home.js';
 import { calendar } from './views/calendar.js';
 import { recovery } from './views/recovery.js';
+import { insights } from './views/insights.js';
 import { settings } from './views/settings.js';
 import { activity } from './views/activity.js';
 import { status } from './views/status.js';
@@ -58,6 +59,7 @@ const screens = {
   home:     { title: 'Home',     render: home },
   calendar: { title: 'Calendar', render: calendar },
   recovery: { title: 'Recovery', render: recovery },
+  insights: { title: 'Insights', render: insights },
   settings: { title: 'Settings', render: () => settings({ signOut, rerender: route }) },
   // Reached from a workout on Home or Calendar (#/activity/<id>), not from a tab.
   activity: { title: 'Workout', tab: false, render: id => activity(id, { back: () => back() }) },

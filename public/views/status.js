@@ -2,6 +2,7 @@
 // stored year so the thresholds can be checked against how those weeks felt.
 
 import { api, el, formatDay, localToday, plural } from '../api.js';
+import { chartGroup, ratioChart, dayTicks } from '../charts.js';
 
 const LEVELS = {
   green:  { word: 'Green',  glyph: '✓', headline: 'No warning signs.' },
@@ -23,6 +24,32 @@ const withoutName = check => {
 };
 
 const shortDay = day => formatDay(day, { month: 'short', day: 'numeric' });
+
+// ── The load ratio, drawn ───────────────────────────────────────────────────
+
+// Coros's load ratio day by day over the yellow and red zones. `ratio` is what the server
+// sends: { days, ratio, short, long, yellow, red }. Nothing is drawn without two readings.
+function ratioFigure(ratio, { title, unit, size }) {
+  if (!ratio || ratio.ratio.filter(value => value !== null).length < 2) return null;
+  const { days } = ratio;
+  let latest = days.length - 1;
+  while (ratio.ratio[latest] === null) latest -= 1;
+  const zone = value => (value > ratio.red ? 'red zone' : (value > ratio.yellow ? 'yellow zone' : 'below the yellow line'));
+  const readout = index => {
+    const at = index ?? latest;
+    const value = ratio.ratio[at];
+    if (value === null) return `${formatDay(days[at])}: no reading`;
+    const loads = ratio.short[at] !== null && ratio.long[at] !== null
+      ? ` · 7-day load ${Math.round(ratio.short[at])}, 6-week ${Math.round(ratio.long[at])}` : '';
+    return [el('strong', {}, `${formatDay(days[at])}: ${value.toFixed(2)}`), `, ${zone(value)}${loads}`];
+  };
+  return ratioChart({
+    title, unit, size, days, values: ratio.ratio, yellow: ratio.yellow, red: ratio.red,
+    group: chartGroup(), tickLabel: dayTicks(days), readout,
+    summary: `Load ratio for each of the last ${days.length} days against the yellow line at ${ratio.yellow} and the red line at ${ratio.red}. `
+      + `Latest: ${ratio.ratio[latest].toFixed(2)}, ${zone(ratio.ratio[latest])}.`,
+  });
+}
 
 // ── Home card ───────────────────────────────────────────────────────────────
 
@@ -48,6 +75,7 @@ export function statusCard(status) {
     status.reasons.length > 0 && el('ul', { className: 'reasons' },
       status.reasons.map(reason => el('li', {}, levelMark(reason.state, 'small'), el('span', {}, reason.text)))),
     status.because && el('p', {}, status.because),
+    ratioFigure(status.ratio, { title: 'Load ratio', unit: 'last 8 weeks', size: 'compact' }),
     counted < status.checks.length && el('p', { className: 'muted small' },
       `${status.checks.length - counted} of ${status.checks.length} checks have no data today, so they are not part of this.`),
     checks,
@@ -119,6 +147,17 @@ function yearCard(history) {
       + (history.historyLoading ? ' Older history is still loading.' : '')));
 }
 
+function ratioCard(history) {
+  const figure = ratioFigure(history.ratio, { size: 'tall' });
+  if (!figure) return null;
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Load ratio, day by day'),
+    el('p', { className: 'muted small' },
+      'Coros\'s 7-day training load divided by its 6-week load: how the last week compares with what you are used to. '
+      + 'It decides most red days. Touch the chart to read a day.'),
+    figure);
+}
+
 function flaggedCard(history) {
   const flagged = history.weeks.filter(week => week.level !== 'green');
   return el('section', { className: 'card stack' },
@@ -183,5 +222,5 @@ export async function status({ back }) {
       el('h2', {}, 'Nothing to replay yet'),
       el('p', { className: 'muted' }, 'The status is worked out from synced data. Run the first sync from Settings.'))];
   }
-  return [backButton, yearCard(history), flaggedCard(history), rulesCard(history.rules), tuneCard()];
+  return [backButton, yearCard(history), ratioCard(history), flaggedCard(history), rulesCard(history.rules), tuneCard()].filter(Boolean);
 }

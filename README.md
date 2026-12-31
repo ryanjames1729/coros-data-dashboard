@@ -172,6 +172,10 @@ reasons in plain words. **All checks** lists every check behind it, and **How th
 months look** replays the same rules over the stored year, week by week, so the numbers can be
 compared with how those weeks felt.
 
+The status has a picture behind it. The Home card draws the **load ratio** for the last 8
+weeks, and the status screen draws it for the last 12 months, over a shaded yellow zone (above
+1.3) and red zone (above 1.5). Touch either chart to read a day.
+
 | Check | Yellow | Red |
 |---|---|---|
 | Load ratio: Coros's 7-day load divided by its 6-week load | above 1.3 | above 1.5 |
@@ -233,7 +237,7 @@ whether there was one. A failure shows the reply code only, never the server's w
 
 The Recovery tab charts overnight HRV, resting heart rate, sleep and stress day by day, under
 Coros's training load for the same days. Choose 4 weeks, 3 months or 12 months; touch any chart
-to read that day on all of them.
+to read that day on all of them. The day stays marked until you touch somewhere else.
 
 - Each chart shows the **daily reading** (dots), the **7-day average** (line) and **your normal
   range** (shaded).
@@ -249,11 +253,42 @@ to read that day on all of them.
 The calculations are in [`src/metrics.js`](src/metrics.js) (`normalRanges`, `movingAverage`,
 `buildRecovery`).
 
+## Insights
+
+The Insights tab shows what the stored year says that single workouts and single days do not.
+Choose 3, 6 or 12 months for the first two charts. Every chart has a line of text above it
+that follows your finger, and a **Show as a table** link with the same numbers.
+
+- **Training time** is one bar per week, Monday to Sunday, split by sport, with a line for the
+  average of each four whole weeks. The week in progress is drawn lighter. The figure above
+  the chart is the average of the last four whole weeks, set against the four before.
+- **Efficiency** is the distance each heartbeat carried you: a workout's distance divided by
+  its heartbeats (average heart rate times minutes), for running and for cycling. Each dot is
+  one workout of 20 minutes or more; the line is the middle value (median) of the six weeks
+  up to that workout, once there are three. The figure above compares the line now with the
+  line twelve weeks earlier. Hills, heat, wind and effort all move single workouts, so the
+  line is the thing to read. Trail runs and hikes are left out because climbing decides most
+  of their number.
+- **The morning after** sorts every day by its training load: rest (no workout), then light,
+  moderate and hard, which split your own training days into thirds. For each group it shows
+  the next morning's HRV and resting heart rate against that morning's normal (the average of
+  the 60 days before): a dot for the typical morning (median) and a bar for the middle half.
+  It appears once Coros has scored 15 training days, and a group is drawn once it has 5
+  mornings. Days with a workout Coros has not scored yet, and mornings without a reading, are
+  left out.
+
+The calculations are in [`src/insights.js`](src/insights.js), with every limit named at the
+top of its section.
+
 ## Workout pages
 
 Tap a workout on Home or in the Calendar to open it. The page shows its figures, pace (speed
 for cycling) and heart rate by lap as two charts and a table, heart-rate drift, and the most
 recent similar workouts.
+
+- **The lap charts are drawn to scale.** Each lap is as wide as it was long, so a short fast
+  repeat and a long recovery look like what they were. Touch either chart to read that lap's
+  distance, time, pace, heart rate and climb; the same lap is marked on both.
 
 - **Laps** are fetched from Coros the first time a workout is opened and then kept, so the
   first visit takes a moment longer. This needs the `activity_laps` table: run

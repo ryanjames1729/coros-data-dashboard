@@ -44,6 +44,12 @@ Six, one over the usual cap of five, at Ryan's request.
    the latest workout, and a breakdown by sport. Works one-handed on a phone and also on a
    desktop.
 
+**Added after approval, at Ryan's request (2026-12-31):** better charts across the app, built
+as milestone M9 in [PLAN.md](PLAN.md). It deepens must-haves 3, 4 and 5 from data already
+stored: an **Insights** tab (weekly training time by sport, distance per heartbeat for running
+and cycling, and how HRV and resting heart rate answer the morning after hard days), the load
+ratio drawn behind the status, and lap charts drawn to scale. No new Coros requests.
+
 ## Not in v1
 
 - Full history older than 12 months (needs the bulk export from Coros Training Hub).

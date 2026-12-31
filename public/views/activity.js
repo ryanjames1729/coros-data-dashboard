@@ -6,9 +6,9 @@
 
 import {
   api, el, formatDay, formatClock, formatDistance, formatLapDistance, formatElevation, formatPace, formatSpeed,
-  paceSeconds, speedValue, speedUnit, distanceUnit, plural, activityLink,
+  paceSeconds, speedValue, speedUnit, distanceUnit, distanceValue, plural, activityLink,
 } from '../api.js';
-import { lineChart } from '../charts.js';
+import { lineChart, lapProfile, chartGroup } from '../charts.js';
 
 // Cyclists think in speed; everyone else on the move thinks in pace.
 const measureFor = sport => (sport === 'bike'
@@ -67,7 +67,8 @@ function summaryCard({ activity, more, notice }, measure) {
     notice && el('p', { className: 'muted small', role: 'status' }, notice.message));
 }
 
-function lapCharts(page, measure) {
+// Laps of a sport without distance: one point per lap.
+function lapLines(page, measure) {
   const { laps, activity } = page;
   const labels = laps.map(lap => String(lap.lap));
   const title = index => [`Lap ${laps[index].lap}`, formatLapDistance(laps[index].distanceM), formatClock(laps[index].timeS)]
@@ -106,6 +107,58 @@ function lapCharts(page, measure) {
       })));
   }
   return charts;
+}
+
+// Laps of a run or ride, drawn to scale: each lap is as wide as it was long, pace (or speed)
+// above and heart rate below on the same distance axis. Touching either marks the lap on both.
+function lapProfiles(page, measure) {
+  const { laps, activity } = page;
+  let along = 0;
+  const stretches = laps.map(lap => {
+    const from = along;
+    along += distanceValue(lap.distanceM);
+    return { from, to: along };
+  });
+  const group = chartGroup();
+  const charts = [];
+  const colourVar = `--sport-${activity.sport}`;
+  const formatX = value => String(Math.round(value * 100) / 100);
+
+  const speeds = laps.map(lap => measure.value(lap.speedMps));
+  if (speeds.filter(value => value !== null).length >= 2) {
+    const average = measure.value(activity.speedMps);
+    charts.push(lapProfile({
+      title: `${measure.name} by lap`, unit: `${measure.unit}${measure.reverse ? ', faster is higher' : ''}`,
+      laps: stretches.map((stretch, index) => ({ ...stretch, value: speeds[index] })),
+      group, colourVar, reverse: measure.reverse, formatTick: measure.tick, formatX,
+      reference: average ? { value: average, label: `Average ${measure.format(activity.speedMps)}` } : null,
+      summary: `${measure.name} for each of ${laps.length} laps, drawn as wide as each lap was long. Average ${measure.format(activity.speedMps) || 'not known'}. The lap table below has every value.`,
+    }));
+  }
+  const rates = laps.map(lap => lap.avgHr);
+  if (rates.filter(value => value !== null).length >= 2) {
+    charts.push(lapProfile({
+      title: 'Heart rate by lap', unit: 'bpm',
+      laps: stretches.map((stretch, index) => ({ ...stretch, value: rates[index] })),
+      group, colourVar, formatTick: value => String(Math.round(value)), formatX, xTitle: `Distance, ${distanceUnit}`,
+      reference: activity.avgHr ? { value: activity.avgHr, label: `Average ${activity.avgHr} bpm` } : null,
+      summary: `Average heart rate for each of ${laps.length} laps. Overall average ${activity.avgHr || 'not known'} beats per minute. The lap table below has every value.`,
+    }));
+  }
+  if (charts.length === 0) return [];
+
+  const describe = index => {
+    if (index === null) return 'Each lap is drawn as wide as it was long. Touch a chart to read a lap.';
+    const lap = laps[index];
+    return [
+      el('strong', {}, `Lap ${lap.lap}`),
+      ` · ${[formatLapDistance(lap.distanceM), formatClock(lap.timeS), measure.format(lap.speedMps), lap.avgHr && `${lap.avgHr} bpm`,
+        lap.elevGainM !== null && lap.elevGainM !== undefined && `climb ${formatElevation(lap.elevGainM)}`].filter(Boolean).join(' · ')}`,
+    ];
+  };
+  const readout = el('p', { className: 'readout lap-readout' }, describe(null));
+  group.listen(index => readout.replaceChildren(...[describe(index)].flat()));
+  return [readout, ...charts];
 }
 
 function lapTable(laps, measure) {
@@ -221,13 +274,13 @@ function lapsCard(page, measure) {
   if (page.lapsAsSent) {
     return el('section', { className: 'card stack' },
       el('h2', {}, 'Laps'),
-      page.lapsAsSent.columns.some(column => column.name === 'avgHr') ? lapCharts({ ...page, laps: laps.map(lap => ({ ...lap, speedMps: null })) }, measure) : null,
+      page.lapsAsSent.columns.some(column => column.name === 'avgHr') ? lapLines({ ...page, laps: laps.map(lap => ({ ...lap, speedMps: null })) }, measure) : null,
       el('p', { className: 'muted small' }, 'Every column Coros records for this kind of workout, under Coros\u2019s own headings.'),
       sentTable(page.lapsAsSent));
   }
   return el('section', { className: 'card stack' },
     el('h2', {}, 'Laps'),
-    lapCharts(page, measure),
+    laps.every(lap => lap.distanceM > 0) ? lapProfiles(page, measure) : lapLines(page, measure),
     el('p', { className: 'muted small' },
       `Distance in ${distanceUnit}, ${measure.column.toLowerCase()} in ${measure.unit}, climb in ${distanceUnit === 'mi' ? 'feet' : 'metres'}.`),
     lapTable(laps, measure));

@@ -66,6 +66,9 @@ export function formatDistance(metres) {
 export const distanceUnit = useMiles ? 'mi' : 'km';
 const unitMetres = useMiles ? 1609.344 : 1000;
 
+// Metres as a number of miles or kilometres, for a chart axis.
+export const distanceValue = metres => metres / unitMetres;
+
 // Distance to two places, for laps: "0.62 mi".
 export const formatLapDistance = metres =>
   (metres === null || metres === undefined ? null : `${(metres / unitMetres).toFixed(2)} ${distanceUnit}`);

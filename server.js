@@ -21,6 +21,7 @@
 //   GET  /api/status           → today's green / yellow / red status and every check behind it
 //   GET  /api/status/history   → the same rules replayed over the stored year, by week
 //   GET  /api/status/export    → the numbers behind the status, as a download
+//   GET  /api/insights         → weekly time by sport, distance per heartbeat, response to hard days
 //   POST /api/alerts/test      → queues a test email for the hourly job to send
 //   GET  /api/alerts/outbox    → emails waiting to be sent (hourly job)
 //   POST /api/alerts/delivered → the hourly job says which it sent
@@ -47,6 +48,7 @@ import { createSync, loadState } from './src/sync.js';
 import { buildActivity, createActivityReader, SIMILAR_DAYS } from './src/activity.js';
 import { statusFor, replay } from './src/status.js';
 import { createAlerts } from './src/alerts.js';
+import { buildInsights, ratioSeries } from './src/insights.js';
 import { THRESHOLDS } from './config/thresholds.js';
 import { sportGroup } from './config/sports.js';
 import {
@@ -260,11 +262,15 @@ export function createApp({
     } catch (err) { next(err); }
   });
 
-  // The over-reaching status today, with every check behind it.
+  // The over-reaching status today, with every check behind it and the load ratio of the last
+  // eight weeks to draw behind it.
+  const RATIO_DAYS_HOME = 56;
+  const ratioLines = { yellow: THRESHOLDS.loadRatio.yellow, red: THRESHOLDS.loadRatio.red };
   app.get('/api/status', async (req, res, next) => {
     try {
       const { today } = await viewContext(req);
-      res.json({ ok: true, ...(await statusOn(today)) });
+      const [status, daily] = await Promise.all([statusOn(today), db.listDaily({ from: addDays(today, -RATIO_DAYS_HOME) })]);
+      res.json({ ok: true, ...status, ratio: { ...ratioSeries(daily, { today, days: RATIO_DAYS_HOME }), ...ratioLines } });
     } catch (err) { next(err); }
   });
 
@@ -276,7 +282,22 @@ export function createApp({
         db.listActivities({ from: addDays(today, -470) }),
         db.listDaily({ from: addDays(today, -470) }),
       ]);
-      res.json({ ok: true, today, ...replay({ activities, daily, today }), rules: THRESHOLDS, historyLoading });
+      res.json({
+        ok: true, today, ...replay({ activities, daily, today }), rules: THRESHOLDS,
+        ratio: { ...ratioSeries(daily, { today }), ...ratioLines }, historyLoading,
+      });
+    } catch (err) { next(err); }
+  });
+
+  // Weekly training time by sport, distance per heartbeat, and the morning after hard days.
+  app.get('/api/insights', async (req, res, next) => {
+    try {
+      const { today, lastOkAt, historyLoading } = await viewContext(req);
+      const [activities, daily] = await Promise.all([
+        db.listActivities({ from: addDays(today, -400) }),
+        db.listDaily({ from: addDays(today, -470) }),
+      ]);
+      res.json({ ok: true, ...buildInsights({ activities, daily, today }), lastOkAt, historyLoading });
     } catch (err) { next(err); }
   });
 
