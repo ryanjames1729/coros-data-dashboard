@@ -358,7 +358,10 @@ const DRIFT_HELD_PCT = 5;   // under about 5% is usually read as holding up well
 const size = value => Math.abs(value).toFixed(1);
 const read = (title, ...parts) => el('div', { className: 'read stack tight' }, el('h3', {}, title), ...parts.flat().filter(Boolean));
 const pair = (label, value) => el('li', {}, el('span', {}, label), el('span', {}, value));
-const paceGap = (a, b) => `${formatClock(Math.abs(paceSeconds(a) - paceSeconds(b)))} per ${distanceUnit === 'mi' ? 'mile' : 'kilometre'}`;
+const paceGap = (a, b) => {
+  const seconds = Math.round(Math.abs(paceSeconds(a) - paceSeconds(b)));
+  return `${seconds < 60 ? plural(seconds, 'second') : formatClock(seconds)} per ${distanceUnit === 'mi' ? 'mile' : 'kilometre'}`;
+};
 
 // Each read gives { clause, node }: a few words for the card's opening sentence, and the read
 // itself.
