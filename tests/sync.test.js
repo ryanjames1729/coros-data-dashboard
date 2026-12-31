@@ -458,11 +458,9 @@ test('the hourly job starts a sync, and is told only whether it worked', async (
     await site.idle();
     const status = await (await site.request('/api/sync-status', { secret: CRON_SECRET })).json();
     assert.deepEqual(Object.keys(status).sort(), ['lastRun', 'ok', 'syncing']);
-    assert.deepEqual(Object.keys(status.lastRun).sort(),
-      ['calls', 'errorCode', 'failed', 'finishedAt', 'startedAt', 'warnings']);
-    assert.equal(status.syncing, false);
-    assert.equal(status.lastRun.failed, false);
-    assert.equal(typeof status.lastRun.warnings, 'number');
+    // Nothing that varies with how much was synced: the job's log is public, and a count of
+    // requests or a run's length would show when new workouts arrived.
+    assert.deepEqual(status, { ok: true, syncing: false, lastRun: { failed: false, errorCode: null } });
     assert.ok(site.db.activities.size > 0);
     assert.equal((await site.db.getSetting(STATE_SETTING)).lastRun.trigger, 'hourly');
   } finally { await site.close(); }

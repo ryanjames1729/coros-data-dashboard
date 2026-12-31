@@ -255,6 +255,10 @@ export function createCorosAuth({
       // invalid_grant means the refresh token is no longer accepted: only signing in again
       // fixes it. Anything else (a timeout, a server error) leaves the tokens in place.
       if (OAuthError.isInstance(err) && ['invalid_grant', 'invalid_client', 'unauthorized_client'].includes(err.code)) {
+        // Unless another copy of the server refreshed first (two run side by side for a moment
+        // during a deploy). Its tokens are good: use them, and leave them stored.
+        const latest = (await load()).tokens;
+        if (latest && latest.refresh_token !== tokens.refresh_token) return latest.access_token;
         await db.updateConnection({
           tokens_enc: null,
           token_expires_at: null,

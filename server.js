@@ -57,7 +57,7 @@ import {
 } from './src/metrics.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MIN_HOURLY_GAP_MS = 55 * 60_000;
+const MIN_HOURLY_GAP_MS = 60 * 60_000;   // Coros asks for at least an hour between scheduled polls
 
 export function createApp({
   env = process.env,
@@ -166,19 +166,13 @@ export function createApp({
       const status = await sync.status();
       if (req.viaCron) {
         // The hourly job's log is public (it runs in a public repository), so it is told
-        // only whether the run worked: no dates, counts or messages.
+        // only whether the run worked. No times, no request or warning counts: a run makes
+        // one more request for each new workout, so a count would show when training happens.
         const last = status.lastRun;
         return res.json({
           ok: true,
           syncing: status.syncing,
-          lastRun: last && {
-            startedAt: last.startedAt,
-            finishedAt: last.finishedAt,
-            calls: last.calls,
-            failed: Boolean(last.error),
-            errorCode: last.error ? last.error.code : null,
-            warnings: last.warnings.length,
-          },
+          lastRun: last && { failed: Boolean(last.error), errorCode: last.error ? last.error.code : null },
         });
       }
       res.json({ ok: true, ...status, stored: await db.stats() });

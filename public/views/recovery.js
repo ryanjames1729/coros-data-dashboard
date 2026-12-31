@@ -81,8 +81,11 @@ function charts(data, range) {
     const short = cut(data.load.short);
     const long = cut(data.load.long);
     const describe = index => {
-      const at = index ?? short.length - 1 - [...short].reverse().findIndex(value => value !== null);
-      if (short[at] === null || short[at] === undefined) return `${dayName(at)} · no reading`;
+      let at = index;
+      if (at === null) for (at = short.length - 1; at > 0 && short[at] === null; at -= 1);   // the latest reading shown, if any
+      if (short[at] === null || short[at] === undefined) {
+        return index === null ? 'No load figures from Coros in this period.' : `${dayName(at)} · no reading`;
+      }
       const ratio = long[at] ? ` · ratio ${(short[at] / long[at]).toFixed(2)}` : '';
       return `${dayName(at)} · 7-day ${tidy(short[at])} · 6-week ${long[at] === null ? '–' : tidy(long[at])}${ratio}`;
     };

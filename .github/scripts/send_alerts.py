@@ -5,9 +5,16 @@ writes it; this script collects what is waiting, sends it, and tells the dashboa
 
 This repository is public, and so is this job's log. The emails say how training is going, so
 NOTHING about them is printed: not the text, not the subject, not even whether there was one.
-The script prints the same line whether it sent nothing or several. When sending fails it
-prints the step that failed and the mail server's reply code, never the reply text (which can
-contain addresses) and never a setting's value.
+To keep it that way the script does the same work every hour: it signs in to the mail server
+and reports back to the dashboard whether or not anything is waiting, and prints the same line
+either way. A mail server that cannot be reached or refuses the sign-in therefore fails the
+job on any run, not only on one with an email. When that happens the script prints the step
+that failed and the mail server's reply code, never the reply text (which can contain
+addresses) and never a setting's value.
+
+One case cannot be hidden: a failure at the 'send' step, after a good sign-in, happens only
+when there was something to send. It is rare (a refused recipient or a quota), it does not say
+whether the email was an alert or a test, and failing loudly there is worth more than hiding it.
 
 Environment:
   DASHBOARD_URL, CRON_SECRET          where to collect from, and the shared secret
@@ -94,14 +101,16 @@ def sign_in(server, username, password):
 
 
 def send(alerts, host, ports, username, password, sender, recipients):
-    """Sends what it can. -> (ids delivered, list of what failed)."""
+    """Signs in, then sends what it can. With nothing to send it still signs in, so the job
+    behaves the same every hour. -> (ids delivered, list of what failed, whether it signed in)."""
     delivered = []
     failures = []
+    signed_in = False
     # Each port twice: a dropped connection is often gone on the second try.
     attempts = [port for port in ports for _ in range(2)]
     for number, port in enumerate(attempts):
         waiting = [alert for alert in alerts if alert["id"] not in delivered]
-        if not waiting:
+        if signed_in and not waiting:
             break
         if number:
             time.sleep(3)
@@ -118,6 +127,7 @@ def send(alerts, host, ports, username, password, sender, recipients):
                     server.starttls(context=context)
                 stage = "sign in"
                 sign_in(server, username, password)
+                signed_in = True
                 stage = "send"
                 for alert in waiting:
                     server.send_message(build(alert, sender, recipients))
@@ -127,7 +137,7 @@ def send(alerts, host, ports, username, password, sender, recipients):
             break   # a refused sign-in will be refused again
         except (smtplib.SMTPException, OSError, ValueError) as error:
             failures.append((port, stage, describe(error)))
-    return delivered, failures
+    return delivered, failures, signed_in
 
 
 def explain(failures, host, username, password):
@@ -180,28 +190,28 @@ def main():
 
     delivered = []
     failures = []
+    signed_in = False
     host = clean(env.get("SMTP_HOST")) or "smtp.gmail.com"
-    if alerts:
-        sender = clean(env.get("EMAIL_FROM")) or username
-        try:
-            chosen = clean(env.get("SMTP_PORT"))
-            ports = [int(chosen)] if chosen else [465]
-            # Gmail answers on both; if one is in trouble the other often is not.
-            if not chosen and host.lower() in GMAIL_HOSTS:
-                ports.append(587)
-            delivered, failures = send(alerts, host, ports, username, password, sender, recipients)
-        except ValueError:
-            failures = [(0, "connect", "SMTP_PORT is not a number")]
+    sender = clean(env.get("EMAIL_FROM")) or username
+    try:
+        chosen = clean(env.get("SMTP_PORT"))
+        ports = [int(chosen)] if chosen else [465]
+        # Gmail answers on both; if one is in trouble the other often is not.
+        if not chosen and host.lower() in GMAIL_HOSTS:
+            ports.append(587)
+        delivered, failures, signed_in = send(alerts, host, ports, username, password, sender, recipients)
+    except ValueError:
+        failures = [(0, "connect", "SMTP_PORT is not a number")]
 
+    # Reported every run, with an empty list when nothing went, so this step is the same too.
     reported = True
-    if delivered:
-        try:
-            call(f"{base}/api/alerts/delivered", secret, {"ids": delivered})
-        except Exception as error:
-            reported = False
-            print(f"::error::Sent, but could not tell the dashboard ({type(error).__name__}).")
+    try:
+        call(f"{base}/api/alerts/delivered", secret, {"ids": delivered})
+    except Exception as error:
+        reported = False
+        print(f"::error::Could not report back to the dashboard ({type(error).__name__}).")
 
-    if len(delivered) < len(alerts):
+    if not signed_in or len(delivered) < len(alerts):
         for port, stage, what in failures:
             print(f"Attempt on port {port}: failed at '{stage}' ({what}).")
         port, stage, what = failures[-1]

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../server.js';
 import { createCorosAuth } from '../src/coros/oauth.js';
 import {
-  createCorosClient, READ_ONLY_TOOLS, ToolNotAllowedError, CorosToolError, textOf,
+  createCorosClient, READ_ONLY_TOOLS, ToolNotAllowedError, CorosToolError, textOf, withoutCoordinates,
 } from '../src/coros/client.js';
 import { runConnectionCheck, firstActivity, summarize } from '../src/coros/check.js';
 import { createVault } from '../src/crypto.js';
@@ -53,6 +53,18 @@ test('a read-only tool is called and its response is saved exactly as received',
   assert.deepEqual(db.rawResponses[0].args, { days: 3 });
   assert.equal(db.rawResponses[0].is_error, false);
   assert.deepEqual(db.rawResponses[0].body.content, result.content);
+});
+
+test('start coordinates are taken out of a response before it is stored', () => {
+  const result = {
+    isError: false,
+    content: [{ type: 'text', text: '1. Made-up Run\n   Start Coordinates: 10.000000, 20.000000\n   Distance: 5.00 km\n2. Made-up Ride\n   start coordinates: -1.5, 2.5' }],
+  };
+  const stored = withoutCoordinates(result);
+  assert.equal(stored.content[0].text,
+    '1. Made-up Run\n   Start Coordinates: not stored\n   Distance: 5.00 km\n2. Made-up Ride\n   start coordinates: not stored');
+  assert.match(result.content[0].text, /10\.000000/, 'the response itself is untouched, for the parser');
+  assert.deepEqual(withoutCoordinates({ isError: true, content: [] }), { isError: true, content: [] });
 });
 
 test('every tool that is not on the read-only list is refused before anything is sent', async () => {

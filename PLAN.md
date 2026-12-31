@@ -348,6 +348,45 @@ drawn from what M3 already stores. SCOPE.md notes it under must-haves 3, 4 and 5
 - **Routing:** fable, high effort, main thread (the session Ryan asked in)
 - **Then Phase 4:** one reviewer on opus with fresh context, given SCOPE.md and the diff only.
 
+## Phase 4 review (2026-12-31)
+
+One reviewer with fresh context read SCOPE.md and the whole build as a single diff. It found
+no secrets or real data in the repository, no way to write to Coros, and no training data
+reachable without the password. It reported eight problems.
+
+Fixed:
+
+1. **The hourly job's public log showed how many Coros requests each run made,** which is one
+   more for every new workout, so it showed when training happened. The dashboard now tells
+   the job only whether the run worked, and the log prints nothing else.
+2. **The email step failed, or printed an extra line, only when an email existed.** It now
+   signs in to the mail server and reports back on every run, so its log is the same with or
+   without an email. A failure at the `send` step itself still shows; see the README.
+3. **The Recovery tab could not load** when every stored load figure was older than the
+   period shown.
+5. **Start coordinates were kept inside stored Coros responses,** although the README said
+   they were not stored. They are now removed before a response is stored, and the README has
+   one SQL statement to clear the earlier ones.
+6. **Scheduled syncs could start 55 minutes apart.** The limit is now a full hour.
+8. **Two copies of the server refreshing the sign-in at once** (during a deploy) could wipe
+   the stored sign-in. The loser now keeps the winner's tokens.
+
+Left as built, with the reason:
+
+4. **The first 12 months take about eight sync runs, not "a few minutes"** as acceptance
+   check 2 says. Each run keeps to a fixed number of Coros requests, as the scope's own risk
+   list expected ("may take a few hours"). Loading faster means asking Coros for more per
+   run. It matters only on a first connect; the stored year is already loaded.
+7. **"Today" comes from the phone's date** when it is within a day of the server's, not from
+   the account's date at the last sync. The last sync can be an hour old, so just after
+   midnight the account's date would still be yesterday. Away from the home time zone, today's
+   marker can be a day off until the watch syncs.
+
+Tests tightened: the hourly job's answer is now checked field for field, so a count cannot
+come back unnoticed. Still without tests: the screens in `public/` (checked by browser runs)
+and the email script (checked against a local mail server, with and without an email
+waiting).
+
 ## Open decisions
 
 Each has a default the build will follow unless Ryan says otherwise.

@@ -219,6 +219,31 @@ test('when Coros no longer accepts the refresh token, the tokens are dropped and
   assert.equal((await s.db.getConnection()).tokens_enc, null);
 });
 
+test('a refresh that loses a race with another copy of the server keeps the winner\'s tokens', async () => {
+  // During a deploy two copies run side by side for a moment. If both refresh, Coros accepts
+  // the first and turns the second down, because the refresh token changes on every use.
+  let raced = false;
+  const s = setup({
+    fetchFn: async (url, options) => {
+      if (!raced && String(options?.body || '').includes('grant_type=refresh_token')) {
+        raced = true;   // the other copy saves its new tokens just before this request lands
+        const mine = await storedTokens(s);
+        await s.db.updateConnection({ tokens_enc: s.vault.seal({ ...mine, access_token: 'made-up-newer-access', refresh_token: 'made-up-newer-refresh' }) });
+      }
+      return fetch(url, options);
+    },
+  });
+  await connect(s);
+  s.clock.now += 28 * DAY;
+  coros.state.failRefreshWith = { status: 400, body: { error: 'invalid_grant', error_description: 'already used' } };
+
+  assert.equal(await s.auth.getAccessToken(), 'made-up-newer-access');
+  assert.equal(raced, true);
+  assert.equal((await storedTokens(s)).refresh_token, 'made-up-newer-refresh', 'the good tokens are left stored');
+  assert.equal((await s.auth.status()).state, 'connected');
+  coros.state.failRefreshWith = null;
+});
+
 test('a temporary failure while refreshing keeps the tokens for the next try', async () => {
   const s = await connect(setup());
   const before = await storedTokens(s);

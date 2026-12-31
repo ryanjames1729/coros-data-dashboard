@@ -50,6 +50,16 @@ stored: an **Insights** tab (weekly training time by sport, distance per heartbe
 and cycling, and how HRV and resting heart rate answer the morning after hard days), the load
 ratio drawn behind the status, and lap charts drawn to scale. No new Coros requests.
 
+**Also built beyond the six must-haves.** The Phase 4 review listed these as outside the
+scope as written. Each was in the plan Ryan approved or was asked for during the build:
+
+- The **status replay** (the last 12 months, week by week, with the rules) and the **status
+  data download**: how the starting thresholds were checked against a real year in M7.
+- The **Download Coros data** button on a workout page: asked for in M5 to find what the page
+  leaves out. It makes three read-only requests per tap.
+- The **connection check and sample pack** in Settings: the M2 connection test, kept as a
+  way to see whether Coros has changed its answers.
+
 ## Not in v1
 
 - Full history older than 12 months (needs the bulk export from Coros Training Hub).

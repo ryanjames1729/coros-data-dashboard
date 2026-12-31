@@ -115,7 +115,15 @@ How the sync behaves:
 
 - **What it stores.** Activities (sport, day, times, distance, heart rate, calories, place
   name, training load, climb), and one row per day of health, sleep, overnight HRV, training
-  load and recovery. Start coordinates are not stored.
+  load and recovery. Start coordinates are not stored: they are taken out of each Coros
+  response before it is kept. Responses kept before this was added (2026-12-31) still hold
+  them; to clear those, run this once in the Supabase SQL editor:
+
+  ```sql
+  update raw_responses
+  set body = regexp_replace(body::text, 'Start Coordinates:[^\\"]*', 'Start Coordinates: not stored', 'gi')::jsonb
+  where body::text ilike '%Start Coordinates:%';
+  ```
 - **Safe to repeat.** Running it twice changes nothing. A run that is cut off carries on from
   the same week next time. An activity deleted in Coros is removed here at the next sync.
 - **Polite to Coros.** Requests are a second apart, each run has a fixed request budget, and
@@ -124,7 +132,8 @@ How the sync behaves:
   that week or value is listed under **Settings → Sync** and the rest still loads. The hourly
   job fails, and GitHub emails you, only when a run stops early.
 - **The job's log is public** because this repository is. The dashboard tells the job only
-  whether the run worked: no dates, counts or details.
+  whether the run worked: no times, no counts of requests or skipped items, no details. (A
+  run makes one more request for each new workout, so a count would show when you train.)
 - **Old responses.** Every Coros response is kept as received for two weeks so it can be read
   again after a format change. Responses from the one-off history load are kept for good.
 
@@ -231,7 +240,13 @@ accepts one if its administrator allows app passwords. Spaces and line breaks pa
 secret are ignored. A dropped connection is retried, on Gmail's other port as well.
 
 The job's log is public, so nothing about an email is printed there: not its text, and not
-whether there was one. A failure shows the reply code only, never the server's words. The dashboard hands emails only to a caller with `CRON_SECRET`.
+whether there was one. To keep that true the job does the same work every hour: it signs in
+to the mail server and reports back to the dashboard whether or not an email is waiting, and
+prints the same line either way. So a wrong password or an unreachable mail server fails the
+job on every run until it is fixed, not only when an alert is due. A failure shows the reply
+code only, never the server's words. The one case that cannot be hidden is a failure at the
+`send` step after a good sign-in (a refused recipient, a quota), which can only happen when
+there was something to send. The dashboard hands emails only to a caller with `CRON_SECRET`.
 
 ## Recovery
 

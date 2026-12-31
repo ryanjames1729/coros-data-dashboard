@@ -45,6 +45,12 @@ export class CorosToolError extends Error {
 export const textOf = result => (result?.content || [])
   .filter(block => block.type === 'text').map(block => block.text).join('\n');
 
+// Coros's activity list gives each workout's start coordinates, which is often home. Nothing
+// here uses them, so they are taken out of a response before it is stored.
+export function withoutCoordinates(result) {
+  return JSON.parse(JSON.stringify(result ?? null).replace(/(Start Coordinates:)[^\\"]*/gi, '$1 not stored'));
+}
+
 export function createCorosClient({
   auth,
   db,
@@ -95,7 +101,7 @@ export function createCorosClient({
         if (!allowed.has(name)) throw new ToolNotAllowedError(name);
         await pace();
         const result = await client.callTool({ name, arguments: args });
-        await db.saveRawResponse({ tool: name, args, isError: Boolean(result.isError), body: result, keep });
+        await db.saveRawResponse({ tool: name, args, isError: Boolean(result.isError), body: withoutCoordinates(result), keep });
         if (result.isError) throw new CorosToolError(name, textOf(result) || 'no details given');
         return result;
       },

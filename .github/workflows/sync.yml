@@ -88,11 +88,7 @@ jobs:
             exit 1
           fi
 
-          echo "Coros requests used: $(jq -r '.lastRun.calls // 0' status.json)"
-          warnings=$(jq -r '.lastRun.warnings // 0' status.json)
-          if [ "$warnings" != "0" ]; then
-            echo "::warning::$warnings item(s) were skipped. Details are on the dashboard under Settings → Sync."
-          fi
+          # This log is public: it says only whether the run worked. Counts stay on the dashboard.
           if [ "$(jq -r '.lastRun.failed' status.json)" != "false" ]; then
             echo "::error::The sync stopped early ($(jq -r '.lastRun.errorCode // "unknown"' status.json)). Details are on the dashboard under Settings → Sync."
             exit 1
