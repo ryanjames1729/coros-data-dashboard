@@ -40,7 +40,7 @@ on purpose.
 
    | Setting | Value |
    |---|---|
-   | Branch | `claude/clever-newton-dqwl69` during the build, `main` after handover |
+   | Branch | `main` |
    | Runtime | Node |
    | Build command | `npm install` |
    | Start command | `npm start` |

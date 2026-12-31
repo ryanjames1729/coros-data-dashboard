@@ -313,7 +313,7 @@ current every hour.
     checked at 320, 360, 375 and 390 pixels and at desktop width.
   - Screens were checked with an account holding one week of data in two sports.
   - The README has **Looking after it** and **Troubleshooting** sections.
-  - Still open: `main` as the default branch (needs Ryan's go-ahead), and Ryan's run of the
+  - `main` was created at handover on 2026-12-31, with Ryan's go-ahead. Still open: Ryan's run of the
     eight acceptance checks.
 
 ### M9 Chart upgrade
@@ -392,8 +392,8 @@ waiting).
 Each has a default the build will follow unless Ryan says otherwise.
 
 1. **Branch.** The repository was empty, so the working branch became its default branch.
-   Render deploys from it during the build. At handover, a `main` branch is created and made
-   the default. That step needs Ryan's go-ahead.
+   Render deployed from it during the build. At handover on 2026-12-31, with Ryan's go-ahead,
+   `main` was created from it. Render's branch setting is Ryan's to change.
 2. **Definitions** of streaks, weekly target, similar workouts and normal range, as written
    under M4 to M6.
 3. **Starting thresholds** in M7. They are a first guess, to be checked against his own year
