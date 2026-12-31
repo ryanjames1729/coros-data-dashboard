@@ -18,7 +18,7 @@ himself, and the build stops after each for his go-ahead.
 - [x] M9 Chart upgrade (asked for by Ryan on 2026-12-31), then the Phase 4 review
 - [x] M10 Run and ride analysis on the workout page (approved 2026-12-31; built and tested with made-up data and checked privately against Ryan's two run files; Ryan to run acceptance check 9)
 - [x] M11 Zones, and comparisons across runs (approved 2026-12-31; built and tested with made-up data and checked privately against Ryan's two run files and two zone screenshots; Ryan to run acceptance checks 10 and 11)
-- [ ] M12 Insights: pace against heart rate as lines, and a cadence trend (scope approved 2026-12-31)
+- [x] M12 Insights: pace against heart rate as lines, and a cadence trend (approved 2026-12-31; built and tested with made-up data; Ryan to run acceptance checks 12 and 13)
 - [ ] M13 Time in zone for every workout, and zone intensity in the status
 - [ ] M14 Planned workouts on the calendar
 
@@ -504,6 +504,11 @@ that reads them together, the way heart-rate drift does.
   the target line appears and goes when the setting is cleared. Then Ryan runs acceptance
   checks 12 and 13.
 - **Routing:** sonnet, medium effort, main thread
+- **As built (2026-12-31):** 11 files against about 10 planned. 273 tests pass. As planned,
+  with two details worth knowing: the pace line is drawn in the sport's colour and the
+  heart-rate line in the text colour, the same pairing as the zone bars on a workout page;
+  and a cleared cadence target is stored as 0, because the settings table takes no empty
+  values.
 
 ### M13 Time in zone for every workout, and zone intensity in the status
 

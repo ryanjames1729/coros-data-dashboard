@@ -28,6 +28,8 @@
 //   POST /api/alerts/delivered → the hourly job says which it sent
 //   GET  /api/weekly-target    → the weekly target in active days
 //   PUT  /api/weekly-target    → changes it (1 to 7)
+//   GET  /api/cadence-target   → the cadence target in steps a minute, or none
+//   PUT  /api/cadence-target   → changes or clears it
 //
 //   POST /api/sync          → starts a sync in the background (202), or 409 if one is running
 //   GET  /api/sync-status   → whether a sync is running, how the last one went, and counts
@@ -50,7 +52,7 @@ import { buildActivity, createActivityReader, pickSimilar, runFigures, SIMILAR_D
 import { thresholdsOn, TRAIL_RUN } from './src/zones.js';
 import { statusFor, replay } from './src/status.js';
 import { createAlerts } from './src/alerts.js';
-import { buildInsights, ratioSeries } from './src/insights.js';
+import { buildInsights, ratioSeries, clampCadence, CADENCE_MIN, CADENCE_MAX } from './src/insights.js';
 import { THRESHOLDS } from './config/thresholds.js';
 import { sportGroup, SPORT_GROUPS } from './config/sports.js';
 
@@ -221,6 +223,7 @@ export function createApp({
   // ── Home and calendar ──────────────────────────────────────────────────────
 
   const TARGET_SETTING = 'weekly_target';
+  const CADENCE_SETTING = 'cadence_target';
   const weeklyTarget = async () => clampTarget(await db.getSetting(TARGET_SETTING)) || DEFAULT_WEEKLY_TARGET;
 
   // The viewer's device says what day it is for them (?today=YYYY-MM-DD); see resolveToday.
@@ -301,13 +304,18 @@ export function createApp({
         db.listSummaries({ from, sportTypes: RUN_SPORT_TYPES }),
         db.listRecoveries({ from }),
       ]);
-      // Effort pace comes from each run's stored summary, recovery from its activity detail.
-      const effort = new Map(summaries.map(entry => [entry.label_id, runFigures(entry.summary).effortSpeedMps]));
+      // Effort pace and cadence come from each run's stored summary, recovery from its activity detail.
+      const figures = new Map(summaries.map(entry => [entry.label_id, runFigures(entry.summary)]));
       const recovery = new Map(recoveries.map(entry => [entry.label_id, entry.recovery]));
       const enriched = activities.map(row => ({
-        ...row, effort_speed_mps: effort.get(row.label_id) ?? null, recovery: recovery.get(row.label_id) ?? null,
+        ...row,
+        effort_speed_mps: figures.get(row.label_id)?.effortSpeedMps ?? null,
+        cadence: figures.get(row.label_id)?.cadence ?? null,
+        recovery: recovery.get(row.label_id) ?? null,
       }));
-      res.json({ ok: true, ...buildInsights({ activities: enriched, daily, today }), lastOkAt, historyLoading });
+      const page = buildInsights({ activities: enriched, daily, today });
+      page.cadence.target = clampCadence(await db.getSetting(CADENCE_SETTING));
+      res.json({ ok: true, ...page, lastOkAt, historyLoading });
     } catch (err) { next(err); }
   });
 
@@ -413,6 +421,27 @@ export function createApp({
       }
       await db.setSetting(TARGET_SETTING, days);
       res.json({ ok: true, days });
+    } catch (err) { next(err); }
+  });
+
+  // The cadence the runner is working towards, in steps a minute, or none.
+  app.get('/api/cadence-target', async (req, res, next) => {
+    try {
+      res.json({ ok: true, spm: clampCadence(await db.getSetting(CADENCE_SETTING)), min: CADENCE_MIN, max: CADENCE_MAX });
+    } catch (err) { next(err); }
+  });
+
+  app.put('/api/cadence-target', async (req, res, next) => {
+    try {
+      const asked = req.body ? req.body.spm : undefined;
+      const spm = asked === null ? null : clampCadence(asked);
+      if (asked !== null && spm === null) {
+        return res.status(400).json({
+          ok: false, code: 'bad_target', error: `The cadence target is a whole number from ${CADENCE_MIN} to ${CADENCE_MAX} steps a minute, or none.`,
+        });
+      }
+      await db.setSetting(CADENCE_SETTING, spm ?? 0);   // the settings table holds no empty values; 0 reads back as none
+      res.json({ ok: true, spm, min: CADENCE_MIN, max: CADENCE_MAX });
     } catch (err) { next(err); }
   });
 

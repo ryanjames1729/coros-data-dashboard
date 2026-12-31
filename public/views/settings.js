@@ -194,6 +194,62 @@ function targetCard(days) {
       + 'A change applies to past weeks as well.'));
 }
 
+// ── Cadence target ───────────────────────────────────────────────────────────
+
+const CADENCE_START = 170;   // where the stepper starts when a target is first set
+
+// The steps a minute to aim for, drawn as a line on the Insights cadence chart. None by default.
+function cadenceCard({ spm, min, max }) {
+  const body = el('div', { className: 'stack' });
+  const note = el('p', { className: 'error', role: 'alert', hidden: true });
+  let current = spm;
+  let busy = false;
+
+  const save = async next => {
+    if (busy) return;
+    busy = true;
+    note.hidden = true;
+    try {
+      current = (await api('/api/cadence-target', { method: 'PUT', body: { spm: next } })).spm;
+    } catch (err) {
+      if (err instanceof SignedOut) return;
+      note.textContent = err.message;
+      note.hidden = false;
+    } finally {
+      busy = false;
+    }
+    show();
+  };
+  const button = (text, label, onClick, className = 'button nav') => {
+    const node = el('button', { className, type: 'button', ariaLabel: label }, text);
+    node.addEventListener('click', onClick);
+    return node;
+  };
+  function show() {
+    if (current === null) {
+      body.replaceChildren(
+        el('p', { className: 'muted' }, 'No target set.'),
+        button('Set a target', 'Set a cadence target', () => save(CADENCE_START), 'button'));
+      return;
+    }
+    const less = button('−', 'One step a minute fewer', () => save(current - 1));
+    const more = button('+', 'One step a minute more', () => save(current + 1));
+    less.disabled = current <= min;
+    more.disabled = current >= max;
+    body.replaceChildren(
+      el('div', { className: 'stepper' }, less,
+        el('p', {}, el('strong', { className: 'stepper-value' }, String(current)), el('span', { className: 'muted' }, ' steps a minute')), more),
+      button('Remove the target', 'Remove the cadence target', () => save(null), 'button'));
+  }
+  show();
+
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Cadence target'),
+    body,
+    note,
+    el('p', { className: 'muted small' }, 'Drawn as a dashed line on the cadence chart on the Insights tab. It changes nothing else.'));
+}
+
 // ── Sync ─────────────────────────────────────────────────────────────────────
 
 const monthName = month => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 1))
@@ -337,11 +393,12 @@ function syncCard(connected, firstStatus) {
 
 export async function settings({ signOut, rerender }) {
   const quiet = fallback => err => { if (err instanceof SignedOut) throw err; return fallback; };
-  const [setup, last, syncStatus, target] = await Promise.all([
+  const [setup, last, syncStatus, target, cadence] = await Promise.all([
     api('/api/setup'),
     api('/api/coros/check').catch(quiet({ check: null })),
     api('/api/sync-status').catch(quiet(null)),
     api('/api/weekly-target').catch(quiet(null)),
+    api('/api/cadence-target').catch(quiet(null)),
   ]);
 
   const setupCard = el('section', { className: 'card stack' },
@@ -359,6 +416,7 @@ export async function settings({ signOut, rerender }) {
     corosCard(setup.coros, last.check, rerender),
     syncStatus && syncCard(setup.coros.state === 'connected', syncStatus),
     target && targetCard(target.days),
+    cadence && cadenceCard(cadence),
     setup.alerts && alertsCard(setup.alerts),
     signOutButton,
     setup.version && el('p', { className: 'muted small footnote' }, `Version ${setup.version}`),

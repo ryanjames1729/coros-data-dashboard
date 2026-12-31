@@ -5,6 +5,7 @@
 //   ratioSeries    Coros's load ratio day by day
 //   efficiency     distance covered per heartbeat, workout by workout, for running and cycling
 //   recoveryTrend  how far heart rate fell in the minute after each run and ride
+//   cadenceTrend   average steps a minute, run by run
 //   loadResponse   the next morning's HRV and resting heart rate, grouped by how hard the day was
 //   (zoneFit, pace zone against heart-rate zone run by run, is in src/zones.js)
 
@@ -272,9 +273,49 @@ export function loadResponse(rows, dailyRows, { today } = {}) {
   };
 }
 
+// ── Cadence, run by run ─────────────────────────────────────────────────────
+//
+// Average steps a minute for each run long enough to count (row.cadence, from the run's
+// stored summary). Road and trail runs are both points, but the six-week middle and the
+// change against twelve weeks earlier are worked out from road runs alone: rough ground
+// lowers cadence, so a block of trail running would look like a step back. Cadence also
+// rises with pace, so each point carries the run's pace to read beside it.
+export const CADENCE_MIN = 140;   // a target is a whole number of steps a minute between these
+export const CADENCE_MAX = 220;
+
+export function clampCadence(value) {
+  const spm = typeof value === 'number' ? value : (typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN);
+  return Number.isInteger(spm) && spm >= CADENCE_MIN && spm <= CADENCE_MAX ? spm : null;
+}
+
+export function cadenceTrend(rows, { today, days = INSIGHT_DAYS } = {}) {
+  const from = addDays(today, -(days - 1));
+  const points = rows
+    .filter(row => (sportGroup(row.sport_type) === 'run' || row.sport_type === TRAIL_RUN) && inPeriod(row, from, today))
+    .filter(row => positive(row.cadence) && positive(row.duration_s) >= EFFICIENCY_MIN_S)
+    .sort(inOrder)
+    .map(row => {
+      const byEffort = positive(row.effort_speed_mps) !== null;
+      const speedMps = byEffort ? row.effort_speed_mps : (positive(row.distance_m) ? row.distance_m / row.duration_s : null);
+      return {
+        id: row.label_id,
+        day: row.local_date,
+        value: Math.round(row.cadence),
+        speedMps: speedMps === null ? null : round(speedMps, 3),
+        effort: byEffort,
+        durationS: row.duration_s,
+        trail: row.sport_type === TRAIL_RUN,
+      };
+    });
+  const road = points.filter(point => !point.trail);
+  const { trend: roadTrend, change } = trendOf(road, 0);
+  const trendOn = new Map(road.map((point, index) => [point.id, roadTrend[index]]));
+  return { points, trend: points.map(point => (point.trail ? null : trendOn.get(point.id))), change };
+}
+
 // ── What the Insights screen asks for ───────────────────────────────────────
 
-// `activities` may carry effort_speed_mps and recovery (see /api/insights in server.js);
+// `activities` may carry effort_speed_mps, cadence and recovery (see /api/insights in server.js);
 // without them the effort-based views simply have nothing to show.
 export function buildInsights({ activities, daily, today }) {
   const volume = weeklyVolume(activities, { today });
@@ -286,6 +327,7 @@ export function buildInsights({ activities, daily, today }) {
     efficiency: efficiency(activities, { today }),
     zoneFit: zoneFit(activities, daily, { today, from: addDays(today, -(INSIGHT_DAYS - 1)) }),
     recovery: recoveryTrend(activities, { today }),
+    cadence: cadenceTrend(activities, { today }),
     response: loadResponse(activities, daily, { today }),
   };
 }

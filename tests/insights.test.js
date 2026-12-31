@@ -7,7 +7,7 @@ import { createApp } from '../server.js';
 import { createDb } from '../src/db.js';
 import { addDays } from '../src/metrics.js';
 import {
-  quantile, weeklyVolume, ratioSeries, efficiency, recoveryTrend, loadResponse, buildInsights,
+  quantile, weeklyVolume, ratioSeries, efficiency, recoveryTrend, cadenceTrend, clampCadence, loadResponse, buildInsights,
   EFFICIENCY_MIN_S, RESPONSE_MIN_MORNINGS,
 } from '../src/insights.js';
 import { runSync } from '../src/sync.js';
@@ -134,6 +134,41 @@ test('recovery is the fall in the first minute after each run and ride, with the
   assert.deepEqual(bike.points.map(point => point.value), [30]);
 });
 
+test('cadence is steps a minute run by run, with the trend drawn from road runs only', () => {
+  const cadence = cadenceTrend([
+    workout('2030-06-01', { cadence: 168, effort_speed_mps: 3.1 }),
+    workout('2030-06-05', { cadence: 170.4 }),                                   // no effort pace: real pace, 10000 / 3600
+    workout('2030-06-08', { sport_type: 102, cadence: 160, effort_speed_mps: 2.6 }),   // a trail run: shown, not in the line
+    workout('2030-06-10', { cadence: 173 }),
+    workout('2030-06-11', { cadence: null }),                                    // no cadence sent
+    workout('2030-06-12', { cadence: 176, duration_s: EFFICIENCY_MIN_S - 1 }),   // too short
+    workout('2030-06-13', { sport_type: 104, cadence: 120 }),                    // a hike
+    workout('2030-06-14', { sport_type: 200, cadence: 85 }),                     // a ride's pedal turns
+  ], { today: TODAY });
+  assert.deepEqual(cadence.points.map(point => [point.day, point.value, point.trail, point.effort]), [
+    ['2030-06-01', 168, false, true],
+    ['2030-06-05', 170, false, false],
+    ['2030-06-08', 160, true, true],
+    ['2030-06-10', 173, false, false],
+  ]);
+  assert.equal(cadence.points[0].speedMps, 3.1);
+  assert.equal(cadence.points[1].speedMps, 2.778);
+  assert.deepEqual(cadence.trend, [null, null, null, 170], 'the middle of 168, 170 and 173; the trail run is left out');
+  assert.equal(cadence.change, null);
+
+  // Twelve weeks on, the road trend has moved from 166 to 172.
+  const early = ['2030-03-01', '2030-03-05', '2030-03-10', '2030-03-15'].map(day => workout(day, { cadence: 166 }));
+  const late = ['2030-06-01', '2030-06-05', '2030-06-07'].map(day => workout(day, { cadence: 172 }));
+  const moved = cadenceTrend([...early, ...late], { today: TODAY });
+  assert.deepEqual([moved.change.now, moved.change.then], [172, 166]);
+  assert.deepEqual(cadenceTrend([], { today: TODAY }), { points: [], trend: [], change: null });
+});
+
+test('a cadence target is a whole number of steps a minute in a sensible range, or none', () => {
+  assert.deepEqual([140, 175, 220, '180'].map(clampCadence), [140, 175, 220, 180]);
+  assert.deepEqual([139, 221, 0, 172.5, null, undefined, '', 'fast', true, {}].map(clampCadence), Array(10).fill(null));
+});
+
 test('the efficiency trend is the middle of six weeks, compared with twelve weeks earlier', () => {
   const rows = [];
   // Twenty weekly runs: the first ten at 1.0 metres per heartbeat, the last ten at 1.2.
@@ -222,6 +257,7 @@ test('the Insights page holds all three and says when there is nothing', () => {
   assert.deepEqual(page.zoneFit.points, [], 'no effort paces in this data, so nothing on the zone grid');
   assert.deepEqual(page.zoneFit.recent, { road: null, trail: null });
   assert.deepEqual(page.recovery.map(sport => [sport.key, sport.points.length]), [['run', 0], ['bike', 0]]);
+  assert.deepEqual(page.cadence, { points: [], trend: [], change: null }, 'no cadences in this data');
   assert.equal(buildInsights({ activities: [], daily: [], today: TODAY }).hasData, false);
 });
 
@@ -280,6 +316,22 @@ test('the insights address adds effort pace, zones and recovery from what the sy
   const recovered = page.recovery.find(sport => sport.key === 'run');
   assert.ok(recovered.points.length > 0, 'the sync fetched recovery readings without a workout being opened');
   assert.ok(recovered.points.every(point => point.value > 0 && point.startHr > 0));
+  assert.ok(page.zoneFit.points.every(point => Math.floor(point.paceAt) === point.paceZone && Math.floor(point.hrAt) === point.hrZone));
+  assert.ok(page.cadence.points.length > 0 && page.cadence.points.every(point => point.value >= 160 && point.value <= 180 && !point.trail));
+  assert.equal(page.cadence.target, null, 'no target until one is set');
+
+  // The cadence target: needs a session, takes a whole number in range or none, and shows on Insights.
+  const target = (method, body, headers = { cookie, 'content-type': 'application/json' }) =>
+    fetch(`${base}/api/cadence-target`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  assert.equal((await target('GET', undefined, {})).status, 401);
+  assert.equal((await target('PUT', { spm: 176 }, { 'content-type': 'application/json' })).status, 401);
+  assert.deepEqual(await (await target('GET')).json(), { ok: true, spm: null, min: 140, max: 220 });
+  for (const bad of [{ spm: 300 }, { spm: 'quick' }, { spm: 171.5 }, {}]) assert.equal((await target('PUT', bad)).status, 400);
+  assert.equal((await (await target('PUT', { spm: 176 })).json()).spm, 176);
+  assert.equal((await (await fetch(`${base}/api/insights?today=${today}`, { headers: { cookie } })).json()).cadence.target, 176);
+  assert.equal((await (await target('PUT', { spm: null })).json()).spm, null);
+  assert.equal((await (await target('GET')).json()).spm, null);
+  assert.notEqual(await db.getSetting('cadence_target'), null, 'cleared is stored as a value, because the settings table takes no empty ones');
   assert.equal(JSON.stringify(page).includes('samples'), false, 'the second-by-second readings stay on the workout page');
 });
 

@@ -30,6 +30,9 @@ export const ZONE_MIN_COVER = 0.8;       // laps with both figures must cover th
 export const ZONE_RECENT_RUNS = 10;      // "lately" on Insights is this many runs of a kind
 export const ZONE_MIN_RUNS = 3;          // fewer runs of a kind than this say nothing about a lean
 
+const PACE_PCT = PACE_BANDS.map(band => Math.round(band * 100));
+const HR_PCT = HR_BANDS.map(band => Math.round(band * 100));
+
 const has = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
 const round = (value, places = 1) => Math.round(value * 10 ** places) / 10 ** places;
 
@@ -108,11 +111,23 @@ export function zoneRead(laps, thresholds) {
 
 // ── Across runs ─────────────────────────────────────────────────────────────
 
+// Where a value sits on a scale of equal zones, for drawing: the zone number plus how far
+// through that zone the percentage is, so 2.5 is the middle of zone 2. The zone is given,
+// not worked out again from the percentage, because heart-rate zones start on whole beats
+// and a percentage alone can miss by one at an edge. The two open-ended zones are given the
+// width of their neighbour, and a value beyond that is held just inside.
+export function zonePosition(zone, pct, bands) {
+  const edges = [bands[0] - (bands[1] - bands[0]), ...bands, bands[4] + (bands[4] - bands[3])];
+  const through = (pct - edges[zone - 1]) / (edges[zone] - edges[zone - 1]);
+  return round(zone + Math.max(0.05, Math.min(0.95, through)), 2);
+}
+
 // One point per run: its effort pace and its average heart rate, each as a percentage of
 // that day's threshold. A run whose two zones match sits on the diagonal of the zone grid.
 // Road and trail are kept apart: rough footing costs heart rate that effort pace cannot see.
 //   rows: activities with effort_speed_mps set (see buildInsights)
-//   -> { points: [{ id, day, kind: 'road' | 'trail', pacePct, hrPct, paceZone, hrZone, effortSpeedMps, avgHr }],
+//   -> { points: [{ id, day, kind: 'road' | 'trail', pacePct, hrPct, paceZone, hrZone,
+//                   paceAt, hrAt (see zonePosition), effortSpeedMps, avgHr }],
 //        recent: { road, trail }   the last few runs of each kind:
 //                                  { count, same, paceHigher, hrHigher, verdict } | null
 //        bands: { pace: [%×5], hr: [%×5] } }
@@ -124,12 +139,14 @@ export function zoneFit(rows, dailyRows, { today, from }) {
     if (!(row.local_date >= from && row.local_date <= today) || !has(row.effort_speed_mps) || !has(row.avg_hr)) continue;
     const thresholds = thresholdsOn(dailyRows, row.local_date);
     if (!thresholds) continue;
+    const pacePct = round((row.effort_speed_mps / thresholds.speedMps) * 100);
+    const hrPct = round((row.avg_hr / thresholds.hr) * 100);
+    const byPace = paceZone(row.effort_speed_mps, thresholds.speedMps);
+    const byHr = hrZone(row.avg_hr, thresholds.hr);
     points.push({
       id: row.label_id, day: row.local_date, kind: road ? 'road' : 'trail',
-      pacePct: round((row.effort_speed_mps / thresholds.speedMps) * 100),
-      hrPct: round((row.avg_hr / thresholds.hr) * 100),
-      paceZone: paceZone(row.effort_speed_mps, thresholds.speedMps),
-      hrZone: hrZone(row.avg_hr, thresholds.hr),
+      pacePct, hrPct, paceZone: byPace, hrZone: byHr,
+      paceAt: zonePosition(byPace, pacePct, PACE_PCT), hrAt: zonePosition(byHr, hrPct, HR_PCT),
       effortSpeedMps: row.effort_speed_mps, avgHr: row.avg_hr,
     });
   }
@@ -153,6 +170,6 @@ export function zoneFit(rows, dailyRows, { today, from }) {
   return {
     points,
     recent: { road: lately('road'), trail: lately('trail') },
-    bands: { pace: PACE_BANDS.map(band => Math.round(band * 100)), hr: HR_BANDS.map(band => Math.round(band * 100)) },
+    bands: { pace: PACE_PCT, hr: HR_PCT },
   };
 }

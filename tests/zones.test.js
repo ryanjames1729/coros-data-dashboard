@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ZONES, HR_BANDS, PACE_BANDS, TRAIL_RUN, ZONE_MIN_RUNS,
-  hrZoneStarts, hrZone, paceZoneStarts, paceZone, thresholdsOn, zoneRead, zoneFit,
+  hrZoneStarts, hrZone, paceZoneStarts, paceZone, thresholdsOn, zoneRead, zoneFit, zonePosition,
 } from '../src/zones.js';
 
 const THRESHOLDS = { hr: 170, speedMps: 4, day: '2030-06-01' };   // 4 m/s is 4:10 per kilometre
@@ -116,6 +116,21 @@ test('each run is one point on the zone grid, road and trail apart', () => {
   assert.equal(fit.recent.trail.count, 1);
   assert.equal(ZONE_MIN_RUNS, 3);
   assert.deepEqual(zoneFit([run('2030-06-01', 0.8, 140)], [], PERIOD).points, [], 'no thresholds, no points');
+});
+
+test('a run is placed on the zone scale inside the zone it was given', () => {
+  const pace = [73, 86, 93, 102, 113];
+  const hr = [80, 90, 95, 102, 106];
+  assert.equal(zonePosition(2, 79.5, pace), 2.5, 'half-way through zone 2');
+  assert.equal(zonePosition(3, 93, hr), 3.6);
+  // The open-ended zones are as wide as their neighbours, and a value beyond is held inside.
+  assert.equal(zonePosition(1, 66.5, pace), 1.5);
+  assert.equal(zonePosition(1, 40, pace), 1.05);
+  assert.equal(zonePosition(6, 150, hr), 6.95);
+  // 153 of 170 bpm is 90%, which a percentage alone would call zone 3; the zone it was given wins.
+  assert.equal(zonePosition(2, 90, hr), 2.95);
+  const [point] = zoneFit([run('2030-06-01', 0.8, 153)], DAILY, PERIOD).points;
+  assert.deepEqual([point.paceZone, point.hrZone, point.paceAt, point.hrAt], [2, 2, 2.54, 2.95]);
 });
 
 test('the last ten runs of a kind say which way they lean', () => {

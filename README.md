@@ -271,7 +271,7 @@ The calculations are in [`src/metrics.js`](src/metrics.js) (`normalRanges`, `mov
 ## Insights
 
 The Insights tab shows what the stored year says that single workouts and single days do not.
-Choose 3, 6 or 12 months for the first four charts. Every chart has a line of text above it
+Choose 3, 6 or 12 months for the first five charts. Every chart has a line of text above it
 that follows your finger, and a **Show as a table** link with the same numbers.
 
 - **Training time** is one bar per week, Monday to Sunday, split by sport, with a line for the
@@ -286,15 +286,20 @@ that follows your finger, and a **Show as a table** link with the same numbers.
   share one line. Heat, wind, footing and effort still move single workouts, so the line is
   the thing to read. Hikes are left out.
 - **Pace against heart rate** answers "do my Coros zones fit me?". Coros draws six zones
-  from your threshold pace and six from your threshold heart rate. Each run is one mark on
-  a six-by-six grid: pace zone across (by effort pace), heart-rate zone up (by average
-  heart rate), against the thresholds Coros held that day. A run in a shaded box had the
-  same zone by both. Marks below the boxes mean pace read higher; marks above mean heart
-  rate read higher. Road runs and trail runs are marked apart, because rough ground costs
-  heartbeats that effort pace does not count. The text above the chart counts your last 10
-  road runs and says which way they lean: mostly the same zone (6 in 10 or more) means the
-  thresholds fit; half or more leaning one way is the pattern of a threshold in Coros being
-  out of date.
+  from your threshold pace and six from your threshold heart rate. The chart has two lines
+  on one scale of six zones: each run's pace zone (by effort pace) and its heart-rate zone
+  (by average heart rate), against the thresholds Coros held that day. Where the lines sit
+  together, the two agreed; where they sit apart, they did not. Switch between road runs and
+  trail runs above the chart: they are kept apart because rough ground costs heartbeats that
+  effort pace does not count. The text counts your last 10 runs of that kind and says which
+  way they lean: mostly the same zone (6 in 10 or more) means the thresholds fit; half or
+  more leaning one way is the pattern of a threshold in Coros being out of date.
+- **Cadence** is your average steps a minute on each run of 20 minutes or more, with the
+  middle of each six weeks drawn through the road runs and compared with twelve weeks
+  earlier. Trail runs are marked apart and left out of the line, because rough ground lowers
+  cadence. Cadence also rises with pace, so read the line and not single runs; touching a
+  run gives its pace as well. Set a **cadence target** in Settings (140 to 220, or none) and
+  it is drawn as a dashed line, with how far the line is from it.
 - **Recovery** is how far heart rate fell in the first minute after each run and ride, with
   the same six-week middle line as Efficiency. The hourly sync fetches these readings by
   itself: up to 5 per run, newest first, for workouts from the last 90 days.

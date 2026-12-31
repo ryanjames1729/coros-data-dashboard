@@ -2,7 +2,8 @@
 //
 //   Training time    hours each week, split by sport, with a four-week average
 //   Efficiency       distance covered per heartbeat, workout by workout, for running and cycling
-//   Pace against heart rate  each run on the grid of Coros's pace zones and heart-rate zones
+//   Pace against heart rate  each run's pace zone and heart-rate zone, as two lines over time
+//   Cadence          average steps a minute, run by run, against a target
 //   Recovery         how far heart rate fell in the minute after each run and ride
 //   The morning after  next-morning HRV and resting heart rate, by how hard the day was
 
@@ -10,10 +11,10 @@ import {
   api, el, addDays, formatDate, formatDay, formatDuration, formatPace, formatSpeed, distanceUnit, localToday, plural,
   segments, keyItem,
 } from '../api.js';
-import { chartGroup, stackedBars, scatterTrend, zoneGrid } from '../charts.js';
+import { chartGroup, stackedBars, scatterTrend, zoneLines } from '../charts.js';
 
 // What the viewer was looking at, kept while they move between tabs.
-const view = { weeks: 26, sport: null, recoverySport: null };
+const view = { weeks: 26, sport: null, recoverySport: null, zoneKind: null };
 const RANGES = [[13, '3 months'], [26, '6 months'], [53, '12 months']];
 
 const shortDay = day => formatDay(day, { month: 'short', day: 'numeric' });
@@ -234,16 +235,6 @@ const ZONE_LEAN = {
   mixed: 'They do not lean one way, which points at the days themselves (heat, tiredness, stops) more than at the thresholds.',
 };
 
-// Where a run sits on a grid of equal zones: its zone, less one, plus how far through that
-// zone its percentage is. The zone is the one the server worked out (heart-rate zones start
-// on whole beats, which a percentage alone can miss by one), so the mark is always drawn in
-// the box the text names. The two open-ended zones are given the width of their neighbour.
-function zonePlace(zone, pct, bands) {
-  const edges = [bands[0] - (bands[1] - bands[0]), ...bands, bands[4] + (bands[4] - bands[3])];
-  const through = (pct - edges[zone - 1]) / (edges[zone] - edges[zone - 1]);
-  return zone - 1 + Math.max(0.08, Math.min(0.92, through));
-}
-
 function latelyText(name, recent) {
   if (!recent) return null;
   if (recent.verdict === null) return `Only ${plural(recent.count, `${name} run`)} with both figures so far: too few to say which way they lean.`;
@@ -251,37 +242,61 @@ function latelyText(name, recent) {
     + `${recent.paceHigher} read higher by pace and ${recent.hrHigher} higher by heart rate.`;
 }
 
-function zoneFitCard(data, weeksShown) {
+// Month names along the bottom of a chart that runs day by day: the first of each month, and
+// every other month once the period is long.
+function monthTicks(from, days) {
+  const ticks = [];
+  for (let offset = 0; offset < days; offset += 1) {
+    const day = addDays(from, offset);
+    if (day.slice(8) !== '01') continue;
+    if (days > 200 && Number(day.slice(5, 7)) % 2 === 0) continue;
+    ticks.push({ at: offset, label: formatDay(day, { month: 'short' }) });
+  }
+  return ticks;
+}
+
+const RUN_KINDS = { road: { name: 'Road runs', one: 'Road run', sport: 'run' }, trail: { name: 'Trail runs', one: 'Trail run', sport: 'trail' } };
+
+function zoneFitBody(data, kind, weeksShown) {
   const fit = data.zoneFit;
-  if (!fit || fit.points.length === 0) return null;
-  const from = addDays(data.today, -(weeksShown * 7 - 1));
-  const shown = fit.points.filter(point => point.day >= from);
-  const kinds = { road: 'Road run', trail: 'Trail run' };
-  const { road, trail } = fit.recent;
+  const days = weeksShown * 7;
+  const from = addDays(data.today, -(days - 1));
+  const first = dayNumber(from);
+  const { name, one, sport } = RUN_KINDS[kind];
+  const shown = fit.points.filter(point => point.kind === kind && point.day >= from);
+  const recent = fit.recent[kind];
+
+  const lean = kind === 'road'
+    ? recent && recent.verdict && ZONE_LEAN[recent.verdict]
+    : 'Rough ground and steep climbs cost heartbeats that effort pace does not count, so heart rate sitting above pace on a trail says little about the thresholds. Judge them by the road runs.';
+  const lead = [
+    recent && el('p', {}, latelyText(kind, recent)),
+    lean && el('p', { className: kind === 'road' ? '' : 'muted small' }, lean),
+  ];
+  if (shown.length === 0) {
+    return [...lead, el('p', { className: 'muted' }, `No ${name.toLowerCase()} with an effort pace and a heart rate in this period.`)];
+  }
 
   const readout = index => {
     const point = shown[index ?? shown.length - 1];
+    const gap = point.paceZone === point.hrZone ? 'the same zone by both' : `pace zone ${point.paceZone}, heart-rate zone ${point.hrZone}`;
     return [
-      el('strong', {}, `${formatDay(point.day)}: pace zone ${point.paceZone}, heart-rate zone ${point.hrZone}`),
+      el('strong', {}, `${formatDay(point.day)}: ${point.paceZone === point.hrZone ? `zone ${point.paceZone}, ` : ''}${gap}`),
       el('br'),
-      `${kinds[point.kind]} · effort ${formatPace(point.effortSpeedMps)} at ${point.avgHr} bpm · `,
+      `effort ${formatPace(point.effortSpeedMps)} at ${point.avgHr} bpm · `,
       el('a', { href: `#/activity/${point.id}` }, 'Open workout ›'),
     ];
   };
 
-  const count = kind => shown.filter(point => point.kind === kind).length;
-  const chart = shown.length > 0 && zoneGrid({
-    points: shown.map(point => ({
-      x: zonePlace(point.paceZone, point.pacePct, fit.bands.pace), y: zonePlace(point.hrZone, point.hrPct, fit.bands.hr), kind: point.kind,
-    })),
-    group: chartGroup(), readout, readoutLines: 3,
-    xTitle: 'Pace zone (by effort pace)', yTitle: 'Heart-rate zone',
-    aboveLabel: 'Heart rate higher', belowLabel: 'Pace higher',
-    summary: `${plural(count('road'), 'road run')} and ${plural(count('trail'), 'trail run')} placed by pace zone and heart-rate zone. `
-      + 'A run in a shaded box had the same zone by both. The table below has every run.',
+  const chart = zoneLines({
+    points: shown.map(point => ({ x: dayNumber(point.day) - first, first: point.paceAt, second: point.hrAt })),
+    span: days, ticks: monthTicks(from, days), group: chartGroup(), readout, readoutLines: 3,
+    colourVar: `--sport-${sport}`,
+    summary: `The pace zone and the heart-rate zone of ${plural(shown.length, one.toLowerCase())}, as two lines over time. `
+      + 'Where the lines sit apart, the two disagreed. The table below has every run.',
   });
 
-  const table = shown.length > 0 && el('details', {},
+  const table = el('details', {},
     el('summary', {}, 'Show as a table'),
     el('div', { className: 'table-scroll' },
       el('table', { className: 'laps' },
@@ -289,34 +304,124 @@ function zoneFitCard(data, weeksShown) {
           el('th', { scope: 'col' }, 'Day'), el('th', { scope: 'col' }, 'Pace zone'), el('th', { scope: 'col' }, 'HR zone'),
           el('th', { scope: 'col' }, 'Effort pace'), el('th', { scope: 'col' }, 'HR'))),
         el('tbody', {}, [...shown].reverse().map(point => el('tr', {},
-          el('th', { scope: 'row' }, el('a', { href: `#/activity/${point.id}` }, shortDay(point.day)), point.kind === 'trail' && ' (trail)'),
+          el('th', { scope: 'row' }, el('a', { href: `#/activity/${point.id}` }, shortDay(point.day))),
           el('td', {}, `Z${point.paceZone}`),
           el('td', {}, `Z${point.hrZone}`),
           el('td', {}, formatPace(point.effortSpeedMps).replace(/ \D+$/, '')),
           el('td', {}, String(point.avgHr))))))));
 
+  return [
+    ...lead,
+    el('ul', { className: 'legend' },
+      keyItem('key-sport-line', 'Pace zone, by effort pace', `sport-${sport}`),
+      keyItem('key-ink', 'Heart-rate zone')),
+    chart,
+    el('p', { className: 'muted small' }, 'Where the two lines sit apart, pace and heart rate disagreed. Touch the chart to read a run.'),
+    table,
+  ];
+}
+
+function zoneFitCard(data, weeksShown) {
+  const fit = data.zoneFit;
+  if (!fit || fit.points.length === 0) return null;
+  const kinds = Object.keys(RUN_KINDS).filter(kind => fit.points.some(point => point.kind === kind));
+  if (!kinds.includes(view.zoneKind)) [view.zoneKind] = kinds;
+  const body = el('div', { className: 'stack' });
+  const draw = () => body.replaceChildren(...zoneFitBody(data, view.zoneKind, weeksShown).filter(Boolean));
+  draw();
   return el('section', { className: 'card stack' },
     el('h2', {}, 'Pace against heart rate'),
     el('p', { className: 'muted small' },
       'Coros draws six zones from your threshold pace and six from your threshold heart rate. When the thresholds fit you, a run lands in the same zone by both.'),
-    road && el('p', {}, latelyText('road', road)),
-    road && road.verdict && el('p', {}, ZONE_LEAN[road.verdict]),
-    shown.length === 0
-      ? el('p', { className: 'muted' }, 'No runs with an effort pace and a heart rate in this period.')
-      : [
-        el('ul', { className: 'legend' },
-          count('road') > 0 && keyItem('key-ring', 'Road run', 'sport-run'),
-          count('trail') > 0 && keyItem('key-tri', 'Trail run', 'sport-trail'),
-          keyItem('key-band', 'Same zone by both')),
-        chart,
-        el('p', { className: 'muted small' }, 'Touch the chart to read a run. Until then the line above it reads the latest one.'),
-      ],
-    trail && el('p', { className: 'muted small' }, latelyText('trail', trail),
-      ' Rough ground and steep climbs cost heartbeats that effort pace does not count, so a trail run above the boxes says little about the thresholds. Judge them by the road runs.'),
+    kinds.length > 1 && segments(kinds.map(kind => [kind, RUN_KINDS[kind].name]), view.zoneKind, kind => { view.zoneKind = kind; draw(); }, 'Kind of run'),
+    body,
     el('p', { className: 'muted small' },
       'Each run is placed by its effort pace and its average heart rate for the whole run, against the thresholds Coros held that day. '
-      + 'A workout page shows the same thing lap by lap.'),
-    table);
+      + 'A workout page shows the same thing lap by lap.'));
+}
+
+// ── Cadence ─────────────────────────────────────────────────────────────────
+
+function cadenceCard(data, weeksShown) {
+  const cadence = data.cadence;
+  if (!cadence || cadence.points.length === 0) return null;
+  const days = weeksShown * 7;
+  const from = addDays(data.today, -(days - 1));
+  const first = dayNumber(from);
+  const shown = cadence.points.map((point, index) => ({ ...point, trend: cadence.trend[index] })).filter(point => point.day >= from);
+  const { target, change } = cadence;
+  const latest = [...cadence.trend].reverse().find(value => value !== null && value !== undefined) ?? null;
+  const trails = shown.some(point => point.trail);
+
+  let against = '';
+  if (change) {
+    const gap = Math.round(change.now - change.then);
+    against = gap === 0 ? ' The same as twelve weeks earlier.' : ` That is ${Math.abs(gap)} ${gap > 0 ? 'more' : 'fewer'} than twelve weeks earlier (${Math.round(change.then)}).`;
+  }
+  let toTarget = null;
+  if (target && latest !== null) {
+    const short = target - Math.round(latest);
+    toTarget = short > 0 ? `${short} short of your target of ${target}.` : `At or above your target of ${target}.`;
+  }
+
+  const body = [];
+  if (shown.length === 0) {
+    body.push(el('p', { className: 'muted' }, 'No runs of 20 minutes or more with a cadence in this period.'));
+  } else {
+    const readout = index => {
+      const point = shown[index ?? shown.length - 1];
+      return [
+        el('strong', {}, `${formatDay(point.day)}: ${point.value} steps a minute`),
+        el('br'),
+        `${point.trail ? 'Trail run · ' : ''}${point.speedMps ? `${point.effort ? 'effort ' : ''}${formatPace(point.speedMps)} · ` : ''}${formatDuration(point.durationS)} · `,
+        el('a', { href: `#/activity/${point.id}` }, 'Open workout ›'),
+      ];
+    };
+    body.push(
+      el('ul', { className: 'legend' },
+        keyItem('key-ring', 'Road run', 'sport-run'),
+        trails && keyItem('key-tri', 'Trail run', 'sport-trail'),
+        keyItem('key-sport-line', 'Middle of the last 6 weeks of road runs', 'sport-run'),
+        target && keyItem('key-dash', 'Your target')),
+      scatterTrend({
+        points: shown.map(point => ({ x: dayNumber(point.day) - first, y: point.value, other: point.trail })),
+        trend: shown.filter(point => point.trend !== null && point.trend !== undefined).map(point => ({ x: dayNumber(point.day) - first, y: point.trend })),
+        span: days, ticks: monthTicks(from, days), group: chartGroup(),
+        colourVar: '--sport-run', otherColourVar: '--sport-trail',
+        reference: target ? { value: target, label: `Target ${target}` } : null,
+        readoutLines: 3,
+        formatTick: value => String(Math.round(value)),
+        readout,
+        summary: `Average steps a minute for ${plural(shown.length, 'run')}, with the middle value of each six weeks of road runs drawn through them`
+          + `${target ? ` and your target of ${target} as a dashed line` : ''}. The table below has every value.`,
+      }),
+      el('p', { className: 'muted small' }, 'Touch the chart to read a run.'),
+      el('details', {},
+        el('summary', {}, 'Show as a table'),
+        el('div', { className: 'table-scroll' },
+          el('table', { className: 'laps' },
+            el('thead', {}, el('tr', {},
+              el('th', { scope: 'col' }, 'Day'), el('th', { scope: 'col' }, 'Steps / min'),
+              el('th', { scope: 'col' }, 'Pace'), el('th', { scope: 'col' }, 'Time'))),
+            el('tbody', {}, [...shown].reverse().map(point => el('tr', {},
+              el('th', { scope: 'row' }, el('a', { href: `#/activity/${point.id}` }, shortDay(point.day)), point.trail && ' (trail)'),
+              el('td', {}, String(point.value)),
+              el('td', {}, point.speedMps ? formatPace(point.speedMps).replace(/ \D+$/, '') : '–'),
+              el('td', {}, formatDuration(point.durationS)))))))));
+  }
+
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Cadence'),
+    el('p', { className: 'muted small' }, 'Your average steps a minute on each run of 20 minutes or more.'),
+    latest !== null && el('p', { className: 'hero figure' },
+      el('strong', {}, String(Math.round(latest))), el('span', {}, ' steps a minute')),
+    latest !== null && el('p', {}, `The middle of the last 6 weeks of road runs.${against}${toTarget ? ` ${toTarget}` : ''}`),
+    body,
+    el('p', { className: 'muted small' },
+      'Cadence rises with pace, so a fast day reads high and an easy day low: read the line, not the dots. '
+      + 'Trail runs are shown but left out of the line, because rough ground lowers cadence. '
+      + (target ? 'Change the target in ' : 'Set a target to draw on this chart in '),
+      el('a', { href: '#/settings' }, 'Settings'), '.'));
 }
 
 // ── Recovery ────────────────────────────────────────────────────────────────
@@ -516,7 +621,8 @@ export async function insights() {
 
   const ranged = el('div', { className: 'stack ranged' });
   const draw = () => ranged.replaceChildren(...[
-    volumeCard(data, view.weeks), efficiencyCard(data, view.weeks), zoneFitCard(data, view.weeks), recoveryCard(data, view.weeks),
+    volumeCard(data, view.weeks), efficiencyCard(data, view.weeks), zoneFitCard(data, view.weeks),
+    cadenceCard(data, view.weeks), recoveryCard(data, view.weeks),
   ].filter(Boolean));
   draw();
 

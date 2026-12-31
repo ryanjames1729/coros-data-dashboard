@@ -601,5 +601,5 @@ th:first-child { text-align: left; }
 .zone-time { font-size: 0.8rem; text-align: right; font-variant-numeric: tabular-nums; }
 .key-ink-fill { background: var(--text); }
 .read a { color: var(--accent); font-weight: 600; text-decoration: none; }
-.chart-plot.square { height: 300px; max-width: 460px; }
+.card p.small a { color: var(--accent); font-weight: 600; text-decoration: none; }
 .key-tri { width: 0; height: 0; border-left: 6px solid transparent; border-right: 6px solid transparent; border-bottom: 10px solid var(--sport); }

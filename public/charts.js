@@ -10,7 +10,7 @@
 //   ratioChart(spec)    the load ratio day by day over its yellow and red zones (Home, Status)
 //   stackedBars(spec)   weekly totals split into parts, with an average line (Insights)
 //   scatterTrend(spec)  one dot per workout with a trend line through them (Insights)
-//   zoneGrid(spec)      one mark per run on a six-by-six grid of pace and heart-rate zones (Insights)
+//   zoneLines(spec)     two zones run by run, as two lines on one zone scale (Insights)
 //   lapProfile(spec)    a value lap by lap, each lap as wide as its distance (Workout)
 //
 // Charts made with the same chartGroup() share a selection: touching one marks the same day,
@@ -131,6 +131,7 @@ const ring = (ctx, x, y, colour, surface, radius = 4.5) => {
 //   'line'    a hairline at that index, with a ringed point where each marked line crosses it
 //   'column'  a quiet block behind that bar
 //   'point'   a hairline and a ring on that dot
+//   'pair'    a hairline and a ring on each of the two lines at that run
 //   'span'    a quiet block across that lap's stretch of the axis
 // With nothing selected, charts that ask for it ring their latest point.
 const selection = {
@@ -157,7 +158,7 @@ const selection = {
     ctx.restore();
   },
   afterDatasetsDraw(chart) {
-    const { mark, c, latest, points, noHairline } = extraOf(chart);
+    const { mark, c, latest, points } = extraOf(chart);
     const { ctx, chartArea: { top, bottom }, scales: { x, y } } = chart;
     const index = chart.$selected;
     ctx.save();
@@ -170,17 +171,16 @@ const selection = {
       ctx.restore();
       return;
     }
-    if (mark === 'line' || mark === 'point') {
-      const at = mark === 'point' ? x.getPixelForValue(points[index].x) : x.getPixelForValue(index);
-      if (!noHairline) {
-        ctx.strokeStyle = c.muted;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(at, top);
-        ctx.lineTo(at, bottom);
-        ctx.stroke();
-      }
+    if (mark === 'line' || mark === 'point' || mark === 'pair') {
+      const at = mark === 'line' ? x.getPixelForValue(index) : x.getPixelForValue(points[index].x);
+      ctx.strokeStyle = c.muted;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(at, top);
+      ctx.lineTo(at, bottom);
+      ctx.stroke();
       if (mark === 'point') ring(ctx, at, y.getPixelForValue(points[index].y), points[index].colour || c.series, c.surface, 6);
+      else if (mark === 'pair') for (const [value, colour] of points[index].ys) ring(ctx, at, y.getPixelForValue(value), colour, c.surface, 6);
       else {
         chart.data.datasets.forEach(dataset => {
           const value = dataset.data[index];
@@ -598,12 +598,20 @@ function scatterSettings(spec) {
   const c = colours(spec);
   const dense = spec.points.length > 60;
   // The axis hugs the dots: a zero baseline would squash every difference worth seeing.
-  const values = [...spec.points, ...spec.trend].map(point => point.y);
+  // A reference value (a target) is kept in view, however far the dots sit from it.
+  const values = [...spec.points, ...spec.trend].map(point => point.y).concat(spec.reference ? [spec.reference.value] : []);
   const low = Math.min(...values);
   const high = Math.max(...values);
   const pad = Math.max((high - low) * 0.12, high * 0.02);
+  // Dots of a second kind (`other: true`) are triangles in their own colour.
+  const otherColour = spec.otherColourVar ? cssColour(spec.otherColourVar) : c.series;
+  const colourOf = point => (point.other ? otherColour : c.series);
+  const radius = dense ? 3.5 : 4.5;
   return {
-    extra: { c, mark: 'point', group: spec.group, points: spec.points },
+    extra: {
+      c, mark: 'point', group: spec.group, lines: spec.reference ? [spec.reference] : [],
+      points: spec.points.map(point => ({ ...point, colour: colourOf(point) })),
+    },
     config: {
       type: 'line',
       data: {
@@ -613,8 +621,12 @@ function scatterSettings(spec) {
             tension: 0, spanGaps: false,
           },
           {   // each workout
-            data: spec.points, order: 1, showLine: false, pointRadius: dense ? 3.5 : 4.5, pointHoverRadius: dense ? 3.5 : 4.5,
-            pointBackgroundColor: withAlpha(c.series, 0.5), pointBorderColor: withAlpha(c.series, 0.9), pointBorderWidth: 1,
+            data: spec.points, order: 1, showLine: false,
+            pointStyle: spec.points.map(point => (point.other ? 'triangle' : 'circle')),
+            pointRadius: spec.points.map(point => (point.other ? radius + 1.5 : radius)),
+            pointHoverRadius: spec.points.map(point => (point.other ? radius + 1.5 : radius)),
+            pointBackgroundColor: spec.points.map(point => withAlpha(colourOf(point), 0.5)),
+            pointBorderColor: spec.points.map(point => withAlpha(colourOf(point), 0.9)), pointBorderWidth: 1,
           },
         ],
       },
@@ -648,15 +660,16 @@ function scatterSettings(spec) {
         },
         plugins: quietPlugins,
       },
-      plugins: [selection],
+      plugins: [referenceLines, selection],
     },
   };
 }
 
 // scatterTrend(spec) → a <figure>. `points` and `trend` are [{ x, y }] with x counted in days
-// from the left edge; `span` is how many days the axis covers.
+// from the left edge; `span` is how many days the axis covers. A point with `other: true` is
+// drawn as a triangle in `otherColourVar`.
 //   spec: { title?, unit?, points, trend, span, ticks: [{ at, label }], group, colourVar,
-//           formatTick, readout(pointIndex | null), summary }
+//           otherColourVar?, reference?: { value, label }, formatTick, readout(pointIndex | null), summary }
 export function scatterTrend(spec) {
   const { canvas, status, readout, figure } = frame(spec, { size: 'tall' });
   const member = { spec, readout, chart: null };
@@ -665,66 +678,49 @@ export function scatterTrend(spec) {
   return figure;
 }
 
-// ── Runs on the zone grid ───────────────────────────────────────────────────
+// ── Two zones, run by run ───────────────────────────────────────────────────
 
 const ZONE_COUNT = 6;
 
-// Behind the dots: a hairline at every zone edge, a quiet box where the pace zone and the
-// heart-rate zone are the same, and a few words in the two corners saying what it means to
-// sit off the boxes.
-const zoneBoxes = {
-  id: 'zoneBoxes',
+// A hairline at every zone edge. The zones are the same height, numbered at their middles.
+const zoneEdges = {
+  id: 'zoneEdges',
   beforeDatasetsDraw(chart) {
-    const { corners, c } = extraOf(chart);
-    if (!corners) return;
-    const { ctx, chartArea: { left, right, top, bottom }, scales: { x, y } } = chart;
-    const across = Array.from({ length: ZONE_COUNT + 1 }, (unused, edge) => x.getPixelForValue(edge));
-    const up = Array.from({ length: ZONE_COUNT + 1 }, (unused, edge) => y.getPixelForValue(edge));
+    const { c, zoneScale } = extraOf(chart);
+    if (!zoneScale) return;
+    const { ctx, chartArea: { left, right }, scales: { y } } = chart;
     ctx.save();
-    ctx.fillStyle = withAlpha(c.muted, 0.16);
-    for (let zone = 0; zone < ZONE_COUNT; zone += 1) {
-      ctx.fillRect(across[zone], up[zone + 1], across[zone + 1] - across[zone], up[zone] - up[zone + 1]);
-    }
     ctx.strokeStyle = c.line;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (const at of across.slice(1)) { ctx.moveTo(Math.round(at) - 0.5, top); ctx.lineTo(Math.round(at) - 0.5, bottom); }
-    for (const at of up.slice(1)) { ctx.moveTo(left, Math.round(at) + 0.5); ctx.lineTo(right, Math.round(at) + 0.5); }
+    for (let edge = 2; edge <= ZONE_COUNT; edge += 1) {
+      const at = Math.round(y.getPixelForValue(edge)) + 0.5;
+      ctx.moveTo(left, at);
+      ctx.lineTo(right, at);
+    }
     ctx.stroke();
-    ctx.font = `600 11px ${FONT}`;
-    ctx.fillStyle = c.muted;
-    ctx.textBaseline = 'top';
-    ctx.textAlign = 'left';
-    ctx.fillText(corners.above, left + 6, top + 6);
-    ctx.textBaseline = 'bottom';
-    ctx.textAlign = 'right';
-    ctx.fillText(corners.below, right - 6, bottom - 6);
     ctx.restore();
   },
 };
 
-function zoneGridSettings(spec) {
+function zoneLinesSettings(spec) {
   const c = colours(spec);
-  const colourOf = { road: cssColour('--sport-run'), trail: cssColour('--sport-trail') };
-  const points = spec.points.map(point => ({ ...point, colour: colourOf[point.kind] }));
-  const zoneAxis = title => ({
-    type: 'linear', min: 0, max: ZONE_COUNT,
-    grid: { display: false },
-    title: { display: true, text: title, color: c.muted, font: { size: 11 }, padding: 2 },
-    afterBuildTicks: scale => { scale.ticks = Array.from({ length: ZONE_COUNT }, (unused, zone) => ({ value: zone + 0.5 })); },
-    ticks: { color: c.muted, font: { size: 11 }, autoSkip: false, maxRotation: 0, callback: value => `Z${Math.floor(value) + 1}` },
-  });
-  const series = (kind, shape, radius) => ({
-    data: points.filter(point => point.kind === kind),
-    clip: false,   // a run at the very edge of the grid keeps its whole mark
-    pointStyle: shape, pointRadius: radius, pointHoverRadius: radius,
-    pointBackgroundColor: withAlpha(colourOf[kind], 0.5), pointBorderColor: colourOf[kind], pointBorderWidth: 1.5,
+  const dense = spec.points.length > 40;
+  const line = (key, colour) => ({
+    data: spec.points.map(point => ({ x: point.x, y: point[key] })),
+    borderColor: colour, borderWidth: 2, tension: 0,
+    clip: false,   // a run at the very top or bottom of the scale keeps its whole mark
+    pointRadius: dense ? 2 : 4, pointHoverRadius: dense ? 2 : 4,
+    pointBackgroundColor: colour, pointBorderColor: c.surface, pointBorderWidth: dense ? 0 : 1.5,
   });
   return {
-    extra: { c, mark: 'point', group: spec.group, points, noHairline: true, corners: { above: spec.aboveLabel, below: spec.belowLabel } },
+    extra: {
+      c, mark: 'pair', group: spec.group, zoneScale: true,
+      points: spec.points.map(point => ({ x: point.x, ys: [[point.first, c.series], [point.second, c.text]] })),
+    },
     config: {
-      type: 'scatter',
-      data: { datasets: [series('road', 'circle', 4.5), series('trail', 'triangle', 6)] },
+      type: 'line',
+      data: { datasets: [line('second', c.text), line('first', c.series)] },
       options: {
         responsive: true,
         maintainAspectRatio: false,
@@ -732,39 +728,50 @@ function zoneGridSettings(spec) {
         parsing: false,
         events: TOUCH_EVENTS,
         onHover(event, unused, chart) {
-          if (event.x === null || event.type === 'mouseout' || points.length === 0) return;
+          if (event.x === null || event.type === 'mouseout' || spec.points.length === 0) return;
+          // The run nearest the finger, by date.
           let nearest = 0;
           let best = Infinity;
-          points.forEach((point, index) => {
-            const dx = chart.scales.x.getPixelForValue(point.x) - event.x;
-            const dy = chart.scales.y.getPixelForValue(point.y) - event.y;
-            if (dx * dx + dy * dy < best) { best = dx * dx + dy * dy; nearest = index; }
+          spec.points.forEach((point, index) => {
+            const distance = Math.abs(chart.scales.x.getPixelForValue(point.x) - event.x);
+            if (distance < best) { best = distance; nearest = index; }
           });
           spec.group.select(nearest);
         },
         layout: { padding: { top: 8, right: 8 } },
         scales: {
-          x: { ...zoneAxis(spec.xTitle), border: { color: c.line } },
-          y: { ...zoneAxis(spec.yTitle), border: { display: false } },
+          x: xAxis(c, {
+            type: 'linear', min: 0, max: spec.span - 1,
+            afterBuildTicks: axis => { axis.ticks = spec.ticks.map(tick => ({ value: tick.at })); },
+            ticks: { autoSkip: false, callback: value => spec.ticks.find(tick => tick.at === value)?.label ?? '' },
+          }),
+          y: {
+            type: 'linear', min: 1, max: ZONE_COUNT + 1,
+            grid: { display: false },
+            border: { display: false },
+            afterFit: scale => { scale.width = Y_AXIS_WIDTH; },
+            afterBuildTicks: scale => { scale.ticks = Array.from({ length: ZONE_COUNT }, (unused, zone) => ({ value: zone + 1.5 })); },
+            ticks: { color: c.muted, font: { size: 11 }, autoSkip: false, callback: value => `Z${Math.floor(value)}` },
+          },
         },
         plugins: quietPlugins,
       },
-      plugins: [zoneBoxes, selection],
+      plugins: [zoneEdges, selection],
     },
   };
 }
 
-// zoneGrid(spec) → a <figure>: one dot per run on a six-by-six grid of zones, pace zone across
-// and heart-rate zone up, every zone the same size. A run whose two zones match sits in a
-// shaded box on the diagonal.
-//   spec: { points: [{ x, y, kind: 'road' | 'trail' }]   x and y from 0 to 6: the zone, less
-//                                                        one, plus how far through it
-//           xTitle, yTitle, aboveLabel, belowLabel, group, readout(pointIndex | null), summary }
-export function zoneGrid(spec) {
-  const { canvas, status, readout, figure } = frame(spec, { size: 'square' });
+// zoneLines(spec) → a <figure>: two lines on one scale of six equal zones, one mark per run
+// on each. Where the lines sit apart, the two ways of reading the run disagreed.
+//   spec: { points: [{ x, first, second }]   x in days from the left edge; first and second
+//                                            from 1 to 7: the zone plus how far through it
+//           span, ticks: [{ at, label }], group, colourVar (the first line; the second is
+//           drawn in the text colour), readout(pointIndex | null), summary }
+export function zoneLines(spec) {
+  const { canvas, status, readout, figure } = frame(spec, { size: 'tall' });
   const member = { spec, readout, chart: null };
   spec.group.members.add(member);
-  mount(canvas, () => zoneGridSettings(spec), { status, member, failText: 'The table below still has every run.' });
+  mount(canvas, () => zoneLinesSettings(spec), { status, member, failText: 'The table below still has every run.' });
   return figure;
 }
 
