@@ -514,8 +514,11 @@ function zonesRead(zones, activity) {
   const meaning = {
     pace_higher: 'The pace was easier on your heart than Coros expects. On one run that can be a cool day or fresh legs; '
       + 'if it keeps happening, a threshold in Coros is out of date.',
-    hr_higher: 'Your heart worked harder than the pace suggests. Heat, tiredness, rough ground and stops all do that on one run; '
-      + 'if it keeps happening, a threshold in Coros is out of date.',
+    hr_higher: activity.sport === 'trail'
+      ? 'Your heart worked harder than the pace suggests. On a trail that is expected: rough ground and steep climbs cost heartbeats '
+        + 'that effort pace does not count, so this says little about your thresholds.'
+      : 'Your heart worked harder than the pace suggests. Heat, tiredness and stops all do that on one run; '
+        + 'if it keeps happening, a threshold in Coros is out of date.',
   }[zones.verdict];
   const [clause, text] = texts[zones.verdict];
 
