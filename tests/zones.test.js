@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   ZONES, HR_BANDS, PACE_BANDS, TRAIL_RUN, ZONE_MIN_RUNS,
   hrZoneStarts, hrZone, paceZoneStarts, paceZone, thresholdsOn, zoneRead, zoneFit, zonePosition,
+  thresholdHrOn, hrZoneSeconds, zoneSummary, hardSharePct, HARD_ZONE,
 } from '../src/zones.js';
 
 const THRESHOLDS = { hr: 170, speedMps: 4, day: '2030-06-01' };   // 4 m/s is 4:10 per kilometre
@@ -147,4 +148,62 @@ test('the last ten runs of a kind say which way they lean', () => {
   assert.deepEqual(hot, { count: 4, same: 0, paceHigher: 0, hrHigher: 4, verdict: 'hr_higher' });
   const split = zoneFit([run(days[0], 0.8, 140), run(days[1], 0.9, 140), run(days[2], 0.8, 160), run(days[3], 0.8, 140)], DAILY, PERIOD).recent.road;
   assert.equal(split.verdict, 'mixed');
+});
+
+// ── Time in each heart-rate zone ────────────────────────────────────────────
+
+// With a threshold of 170 the zones start at 136, 154, 163, 174 and 181 beats a minute.
+const zoneLap = (timeS, avgHr) => ({ timeS, avgHr });
+
+test('each lap\'s time goes to the zone of its average heart rate', () => {
+  const laps = [zoneLap(600, 130), zoneLap(600.4, 140), zoneLap(599.6, 150), zoneLap(300, 160), zoneLap(300, 170), zoneLap(120, 176), zoneLap(60, 185)];
+  assert.deepEqual(hrZoneSeconds({ laps, durationS: 2580, avgHr: 150 }, 170), [600, 1200, 300, 300, 120, 60]);
+  assert.deepEqual(zoneSummary([600, 1200, 300, 300, 120, 60]), { totalS: 2580, hardS: 780, hardShare: 0.302, busiest: 2 });
+  assert.equal(HARD_ZONE, 3);
+});
+
+test('a workout whose laps do not cover it counts whole in the zone of its average heart rate', () => {
+  // One long lap is the workout itself: the same answer either way.
+  assert.deepEqual(hrZoneSeconds({ laps: [zoneLap(3600, 158)], durationS: 3600, avgHr: 158 }, 170), [0, 0, 3600, 0, 0, 0]);
+  // No laps at all.
+  assert.deepEqual(hrZoneSeconds({ laps: [], durationS: 3600, avgHr: 140 }, 170), [0, 3600, 0, 0, 0, 0]);
+  // Laps for the climbs only: twenty minutes of a ninety-minute session.
+  assert.deepEqual(hrZoneSeconds({ laps: [zoneLap(600, 165), zoneLap(600, 166)], durationS: 5400, avgHr: 120 }, 170), [5400, 0, 0, 0, 0, 0]);
+  // Laps covering four fifths are enough to use.
+  assert.deepEqual(hrZoneSeconds({ laps: [zoneLap(2880, 165)], durationS: 3600, avgHr: 120 }, 170), [0, 0, 0, 2880, 0, 0]);
+  // Laps without a heart rate are left out; the rest must still cover the workout.
+  assert.deepEqual(hrZoneSeconds({ laps: [zoneLap(1800, null), zoneLap(1800, 165)], durationS: 3600, avgHr: 150 }, 170), [0, 3600, 0, 0, 0, 0]);
+});
+
+test('a workout without heart rate, or a day without a threshold, has no time in zone', () => {
+  assert.equal(hrZoneSeconds({ laps: [zoneLap(600, null)], durationS: 600, avgHr: null }, 170), null);
+  assert.equal(hrZoneSeconds({ laps: [], durationS: 600, avgHr: null }, 170), null);
+  assert.equal(hrZoneSeconds({ laps: [zoneLap(600, 150)], durationS: 600, avgHr: 150 }, null), null);
+  // Laps with heart rate but no total time for the workout: the laps are all there is.
+  assert.deepEqual(hrZoneSeconds({ laps: [zoneLap(600, 150)], durationS: null, avgHr: null }, 170), [0, 600, 0, 0, 0, 0]);
+  assert.equal(zoneSummary(null), null);
+  assert.equal(zoneSummary([0, 0, 0, 0, 0, 0]), null);
+});
+
+test('a threshold that changes mid-year moves the zones from that day on', () => {
+  const daily = [
+    { day: '2030-03-01', threshold_hr: 160 },
+    { day: '2030-03-02', threshold_hr: null },
+    { day: '2030-06-01', threshold_hr: 176 },
+  ];
+  assert.equal(thresholdHrOn(daily, '2030-05-31'), 160);
+  assert.equal(thresholdHrOn(daily, '2030-06-01'), 176);
+  assert.equal(thresholdHrOn(daily, '2030-01-01'), 160, 'before the first, the first known');
+  assert.equal(thresholdHrOn([{ day: '2030-03-02', threshold_hr: null }], '2030-06-01'), null);
+  // 150 beats a minute is zone 3 against a threshold of 160 (zone 3 starts at 145), zone 2 against 176 (159).
+  const workout = { laps: [zoneLap(1800, 150)], durationS: 1800, avgHr: 150 };
+  assert.deepEqual(hrZoneSeconds(workout, thresholdHrOn(daily, '2030-05-31')), [0, 0, 1800, 0, 0, 0]);
+  assert.deepEqual(hrZoneSeconds(workout, thresholdHrOn(daily, '2030-06-01')), [0, 1800, 0, 0, 0, 0]);
+});
+
+test('the hard-zone share is rounded down, but never onto the line when it is over it', () => {
+  assert.deepEqual(hardSharePct(50, 100, 50), { pct: 50, over: false });
+  assert.deepEqual(hardSharePct(501, 1000, 50), { pct: 51, over: true });
+  assert.deepEqual(hardSharePct(599, 1000, 50), { pct: 59, over: true });
+  assert.deepEqual(hardSharePct(499, 1000, 50), { pct: 49, over: false });
 });

@@ -90,6 +90,14 @@ alter table activities add column if not exists recovery jsonb;
 alter table activities add column if not exists detail_at timestamptz;
 alter table activities add column if not exists detail_tries integer not null default 0;
 
+-- Added with time in zone (M13): seconds in each of the six heart-rate zones, worked out by
+-- the sync from the workout's laps ([z1, z2, z3, z4, z5, z6]), or null when the workout has
+-- no heart rate. zones_at says when it was worked out, so each workout is done once;
+-- laps_tries counts lap requests Coros could not answer.
+alter table activities add column if not exists hr_zone_s jsonb;
+alter table activities add column if not exists zones_at timestamptz;
+alter table activities add column if not exists laps_tries integer not null default 0;
+
 -- One row per day: health, sleep, overnight HRV, training load and recovery.
 create table if not exists daily_metrics (
   day               date primary key,       -- in the account's time zone; sleep by wake-up day

@@ -4,7 +4,8 @@
 //   1. Recent days   the last week of activities, and the last few days of health, sleep,
 //                    overnight HRV, training load and recovery.
 //   2. New activities' summaries (training load, climb), then the recovery heart rate of a
-//      few recent workouts that have not been asked about yet.
+//      few recent workouts that have not been asked about yet, then the laps of a few
+//      workouts whose time in each heart-rate zone has not been worked out yet.
 //   3. History       the twelve months before the first sync, one week at a time, newest
 //                    first. Progress is saved after every week, so a run that stops early
 //                    carries on from the same place next time.
@@ -17,8 +18,11 @@
 import { CorosToolError } from './coros/client.js';
 import {
   ParseError, readText, parseSportRecords, parseActivitySummary, parseActivityDetail, parseDailyHealth,
-  parseSleepOverview, parseSleepHrv, parseEvoLabHistory, parseRecoveryHistory,
+  parseSleepOverview, parseSleepHrv, parseEvoLabHistory, parseRecoveryHistory, parseLapData,
 } from './coros/parsers.js';
+import { readLaps } from './activity.js';
+import { hrZoneSeconds, thresholdHrOn } from './zones.js';
+import { MAX_LAPS_TRIES } from './db.js';
 
 export const STATE_SETTING = 'sync_state';
 export const DEFAULT_BUDGET = 40;        // Coros calls per run
@@ -33,6 +37,7 @@ const PROBLEM_RETRIES_PER_RUN = 2;
 const NEW_SUMMARIES_FIRST = 5;
 export const RECOVERIES_PER_RUN = 5;     // recovery readings asked for per run…
 export const RECOVERY_DAYS = 90;         // …for workouts this recent, newest first
+export const ZONES_PER_RUN = 5;          // workouts whose time in zone is worked out per run, newest first
 
 // ── Dates ───────────────────────────────────────────────────────────────────
 
@@ -150,6 +155,7 @@ export async function runSync({
     activitiesRemoved: 0,
     summaries: 0,
     recoveries: 0,
+    zones: 0,
     weeksLoaded: 0,
     warnings: [],
     error: null,
@@ -308,6 +314,32 @@ export async function runSync({
           if (!isResponseProblem(err)) throw err;
           await db.noteDetailFailure(labelId);
         }
+      }
+
+      // Time in each heart-rate zone, for the status and Insights. Coros sends no such figure,
+      // so it is worked out from a workout's laps and the threshold heart rate Coros had on
+      // that day. Laps already stored (a workout page that has been opened) cost no call.
+      // After three failed tries the whole workout is counted in the zone of its average
+      // heart rate, so one unreadable workout cannot hold up the rest.
+      progress('Working out time in zone');
+      const unzoned = await db.activitiesNeedingZones(ZONES_PER_RUN);
+      const thresholdDays = unzoned.length ? (await db.listDaily()).filter(row => Number(row.threshold_hr) > 0) : [];
+      for (const row of thresholdDays.length ? unzoned : []) {
+        let lapData = await db.getLaps(row.label_id);
+        if (lapData === null) {
+          if (left() <= 0) break;
+          try {
+            lapData = parseLapData(await call('queryActivityLapData', { labelId: row.label_id, sportType: row.sport_type }));
+            await db.saveLaps(row.label_id, lapData);
+          } catch (err) {
+            if (!isResponseProblem(err)) throw err;
+            if (await db.noteLapsFailure(row.label_id) < MAX_LAPS_TRIES) continue;
+          }
+        }
+        const laps = lapData ? readLaps(lapData, row.distance_m).laps : [];
+        await db.saveActivityZones(row.label_id,
+          hrZoneSeconds({ laps, durationS: row.duration_s, avgHr: row.avg_hr }, thresholdHrOn(thresholdDays, row.local_date)));
+        run.zones += 1;
       }
 
       // ── 3. History, one week at a time ──────────────────────────────────

@@ -417,14 +417,21 @@ function trendSettings(spec) {
       pointBackgroundColor: withAlpha(c.muted, 0.75), pointBorderWidth: 0,
     });
   }
+  // `dots` draws a marker at every value, for a line with gaps: a value with a gap on both
+  // sides would otherwise not be drawn at all.
+  const few = spec.days.length <= 30;
+  const dots = spec.dots
+    ? { pointRadius: few ? 4 : 2.5, pointBackgroundColor: c.series, pointBorderColor: c.surface, pointBorderWidth: few ? 2 : 0 }
+    : { pointRadius: 0 };
   for (const line of spec.lines) {
     datasets.push({
       data: line.values, borderColor: line.quiet ? c.muted : c.series, borderWidth: line.quiet ? 1.5 : 2,
-      borderDash: line.quiet ? [5, 4] : [], pointRadius: 0, pointHoverRadius: 0, tension: 0, spanGaps: false, $marked: true,
+      borderDash: line.quiet ? [5, 4] : [], ...(line.quiet ? { pointRadius: 0 } : dots), pointHoverRadius: 0, tension: 0, spanGaps: false, $marked: true,
     });
   }
+  const range = spec.min === undefined ? {} : { grace: 0, min: spec.min, max: spec.max };
   return {
-    extra: { c, mark: 'line', group: spec.group },
+    extra: { c, mark: 'line', group: spec.group, lines: spec.reference ? [spec.reference] : [] },
     config: {
       type: 'line',
       data: { labels: spec.days, datasets },
@@ -440,20 +447,23 @@ function trendSettings(spec) {
         layout: { padding: { top: 6, right: 6 } },
         scales: {
           x: xAxis(c, { ticks: { autoSkip: false, callback: (value, index) => spec.tickLabel(index) } }),
-          y: yAxis(c, spec),
+          y: yAxis(c, spec, range),
         },
         plugins: { ...quietPlugins, filler: { propagate: false } },
       },
-      plugins: [selection],
+      plugins: [referenceLines, selection],
     },
   };
 }
 
 // trendChart(spec) → a <figure> with a heading, a readout and the chart.
 //   spec: { title, unit, days, values?, low?, high?, lines: [{ values, quiet? }], group,
-//           formatTick, tickLabel(index), readout(index | null), summary, stepSize?, colourVar? }
+//           formatTick, tickLabel(index), readout(index | null), summary, stepSize?, colourVar?,
+//           reference?: { value, label }, min?, max?, dots?, size? }
+// `days` can be any evenly spaced entries (weeks, for one); `reference` is a dashed line
+// across the chart with its name written on it.
 export function trendChart(spec) {
-  const { canvas, status, readout, figure } = frame(spec, { size: 'short' });
+  const { canvas, status, readout, figure } = frame(spec, { size: spec.size ?? 'short' });
   const member = { spec, readout, chart: null };
   spec.group.members.add(member);
   mount(canvas, () => trendSettings(spec), { status, member, failText: 'The figures above the chart still show the latest values.' });

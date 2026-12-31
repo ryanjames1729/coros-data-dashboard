@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../server.js';
 import { createDb } from '../src/db.js';
 import { addDays } from '../src/metrics.js';
+import { statusFor } from '../src/status.js';
 import { createAlerts, composeAlert, composeTest, STALE_AFTER_MS, OUTBOX_LIMIT } from '../src/alerts.js';
 
 const status = (level, day = '2030-06-30', extra = {}) => ({
@@ -32,6 +33,20 @@ test('the email says what changed, why, and where to look', () => {
   assert.match(email.text, /Open the dashboard: https:\/\/dashboard\.example/);
   assert.doesNotMatch(composeAlert({ status: status('yellow'), previous: 'green', appUrl: '' }).text, /Open the dashboard/);
   assert.equal(composeTest({ appUrl: '', at: Date.parse('2030-06-30T12:00:00Z') }).subject, 'Training dashboard: test email');
+});
+
+test('the email spells out the hard-zone reason, and what it means together with a high load', () => {
+  // Four made-up hours in a week, two and a half of them in zone 3 and above, with the load ratio up.
+  const days = [0, 1, 2, 3].map(back => addDays('2030-06-30', -back));
+  const made = statusFor('2030-06-30', {
+    activities: days.map((day, index) => ({ label_id: `r${index}`, sport_type: 100, local_date: day, duration_s: 3600, hr_zone_s: [0, 1350, 1500, 750, 0, 0] })),
+    daily: days.map(day => ({ day, load_ratio: 1.4 })),
+  });
+  const email = composeAlert({ status: made, previous: 'green', appUrl: '' });
+  assert.equal(email.subject, 'Training status: Red');
+  assert.match(email.text, /- 62% of your workout time in the last 7 days was in zone 3 and above \(2h 30m of 4h 00m\), more than 50%\./);
+  assert.match(email.text, /- Short-term load is 1\.40 times your long-term load, above 1\.3\./);
+  assert.match(email.text, /\nLoad is up while most of your training is in the hard zones\.\n/);
 });
 
 test('a status that gets worse queues one email', async () => {
@@ -187,6 +202,9 @@ test('the status addresses need a session and answer from what is stored', async
   assert.equal(history.weeks[0].level, 'yellow', 'newest week first');
   assert.deepEqual(history.weeks[0].reasons, [{ key: 'loadRatio', name: 'Load ratio', days: 1, worst: 'yellow' }]);
   assert.deepEqual(history.totals, { green: 9, yellow: 1, red: 0 });
+  assert.equal(history.intensityChanged, 0);
+  assert.deepEqual([history.hardZones.key, history.hardZones.state], ['intensity', 'unknown'], 'today\'s hard-zone check comes with it');
+  assert.deepEqual(history.rules.intensity, { hardSharePct: 50, minMinutes: 90, days: 7 });
 });
 
 test('the status download holds the numbers and nothing that names a place or a workout', async t => {
@@ -195,6 +213,7 @@ test('the status download holds the numbers and nothing that names a place or a 
     label_id: 'made-up-id-777', sport_type: 104, sport_name: 'Hike', local_date: TODAY, start_ts: 1_900_000_000,
     duration_s: 2700, distance_m: 4000, avg_hr: 96, training_load: 18, location: 'Made-up Ridge', elev_gain_m: 120,
   }]);
+  await db.saveActivityZones('made-up-id-777', [2400, 300, 0, 0, 0, 0]);
   assert.equal((await request('/api/status/export')).status, 401);
   const response = await request(`/api/status/export?today=${TODAY}`, { headers: { cookie } });
   assert.match(response.headers.get('content-disposition'), /attachment; filename="coros-status-data-2030-06-30\.samplepack\.json"/);
@@ -203,7 +222,7 @@ test('the status download holds the numbers and nothing that names a place or a 
   const pack = JSON.parse(text);
   assert.deepEqual(pack.activities.find(row => row.sport_type === 104), {
     day: TODAY, group: 'trail', sport_type: 104, sport_name: 'Hike', duration_s: 2700, distance_m: 4000,
-    avg_hr: 96, training_load: 18, elev_gain_m: 120,
+    avg_hr: 96, training_load: 18, elev_gain_m: 120, hr_zone_s: [2400, 300, 0, 0, 0, 0],
   });
   assert.equal(pack.daily.length, 70);
   assert.equal(pack.daily.at(-1).load_ratio, 1.42);

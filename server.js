@@ -286,8 +286,11 @@ export function createApp({
         db.listActivities({ from: addDays(today, -470) }),
         db.listDaily({ from: addDays(today, -470) }),
       ]);
+      // The hard-zone check as it stands today, so the screen can show the 7-day figure.
+      const current = statusFor(today, { activities, daily }, { inProgress: true });
       res.json({
         ok: true, today, ...replay({ activities, daily, today }), rules: THRESHOLDS,
+        hardZones: current.checks.find(check => check.key === 'intensity') || null,
         ratio: { ...ratioSeries(daily, { today }), ...ratioLines }, historyLoading,
       });
     } catch (err) { next(err); }
@@ -334,7 +337,7 @@ export function createApp({
         kind: 'status-data', createdAt: new Date(now()).toISOString(), today, rules: THRESHOLDS,
         activities: activities.map(row => ({
           day: row.local_date, group: sportGroup(row.sport_type),
-          ...pick(row, ['sport_type', 'sport_name', 'duration_s', 'distance_m', 'avg_hr', 'training_load', 'elev_gain_m']),
+          ...pick(row, ['sport_type', 'sport_name', 'duration_s', 'distance_m', 'avg_hr', 'training_load', 'elev_gain_m', 'hr_zone_s']),
         })),
         daily: daily.map(row => pick(row,
           ['day', 'hrv_avg', 'test_rhr', 'sleep_asleep_min', 'sleep_total_min', 'stress_avg', 'load_7d', 'load_6w', 'load_ratio'])),

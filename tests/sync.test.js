@@ -1,11 +1,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../server.js';
-import { createMemoryDb, MAX_SUMMARY_TRIES, MAX_DETAIL_TRIES } from '../src/db.js';
+import { createMemoryDb, MAX_SUMMARY_TRIES, MAX_DETAIL_TRIES, MAX_LAPS_TRIES } from '../src/db.js';
+import { ZONES, hrZoneStarts } from '../src/zones.js';
 import { READ_ONLY_TOOLS } from '../src/coros/client.js';
 import {
   runSync, loadState, describeState, addDays, daysBetween,
-  DEFAULT_BUDGET, HISTORY_DAYS, STATE_SETTING, RECOVERIES_PER_RUN, RECOVERY_DAYS,
+  DEFAULT_BUDGET, HISTORY_DAYS, STATE_SETTING, RECOVERIES_PER_RUN, RECOVERY_DAYS, ZONES_PER_RUN,
 } from '../src/sync.js';
 import { createFakeAccount, standInClient } from './fixtures/fake-account.js';
 import { startFakeCoros } from './helpers/fake-coros.js';
@@ -33,6 +34,16 @@ async function untilComplete(context, { maxRuns = 60 } = {}) {
     if (state.todo.length === 0 && waiting.length === 0) return runs;
   }
   assert.fail(`not complete after ${maxRuns} runs`);
+}
+
+// Carries on until every workout's time in zone is worked out too, a few per run.
+async function untilSettled(context, { maxRuns = 200 } = {}) {
+  await untilComplete(context);
+  for (let runs = 1; runs <= maxRuns; runs += 1) {
+    if ((await context.db.activitiesNeedingZones(1)).length === 0) return;
+    await context.sync();
+  }
+  assert.fail(`time in zone not finished after ${maxRuns} more runs`);
 }
 
 const storedIds = db => [...db.activities.keys()].sort();
@@ -115,7 +126,7 @@ test('repeated runs bring in exactly the last twelve months, with a summary for 
 
 test('a second sync adds no duplicates and uses only a handful of calls', async () => {
   const context = setup();
-  await untilComplete(context);
+  await untilSettled(context);
   const idsBefore = storedIds(context.db);
   const dailyBefore = structuredClone([...context.db.daily]);
   const callsBefore = context.client.calls.length;
@@ -145,7 +156,7 @@ test('a new activity is picked up by the next sync, with its summary', async () 
 
 test('a run that is cut off part-way keeps its progress, and the next run carries on from there', async () => {
   const context = setup();
-  context.client.failOnCall = 23;
+  context.client.failOnCall = 28;
   const cut = await context.sync();
 
   assert.equal(cut.lastRun.error.message, 'fetch failed');
@@ -651,4 +662,119 @@ test('a recovery reading Coros cannot give is tried a few times, then left alone
   const again = context.client.calls.slice(before).filter(call => call.name === 'queryActivityDetail').map(call => call.args.labelId);
   assert.equal(again.length, RECOVERIES_PER_RUN);
   assert.ok(again.every(id => !tried.includes(id)), 'the same workouts are not asked a fourth time');
+});
+
+// ── Time in heart-rate zone ─────────────────────────────────────────────────
+
+const newestFirst = db => [...db.activities.values()]
+  .sort((a, b) => (a.local_date === b.local_date ? b.start_ts - a.start_ts : (a.local_date < b.local_date ? 1 : -1)));
+const lapCalls = (context, from = 0) => context.client.calls.slice(from).filter(call => call.name === 'queryActivityLapData');
+
+test('each run works out time in zone for a few workouts, newest first, from their laps', async () => {
+  const context = setup();
+  const state = await context.sync();
+  const newest = newestFirst(context.db).slice(0, ZONES_PER_RUN);
+  assert.deepEqual(lapCalls(context).map(call => call.args.labelId), newest.map(row => row.label_id));
+  assert.equal(state.lastRun.zones, ZONES_PER_RUN);
+  for (const row of newest) {
+    assert.ok(row.zones_at, 'marked as worked out');
+    assert.equal(row.hr_zone_s.length, ZONES.length);
+    const total = row.hr_zone_s.reduce((sum, seconds) => sum + seconds, 0);
+    assert.ok(Math.abs(total - row.duration_s) <= ZONES.length, `the zones of ${row.label_id} add up to its length`);
+    assert.ok(await context.db.getLaps(row.label_id), 'the laps are kept for the workout page');
+  }
+});
+
+test('a run\'s time in zone follows its laps, against the threshold heart rate Coros sent', async () => {
+  const context = setup();
+  await untilSettled(context);
+  // A made-up run has a lap per kilometre, each a beat higher than the last, starting six
+  // below the run's average. Take one whose laps cross a zone edge (threshold 168).
+  const starts = hrZoneStarts(168);
+  const run = [...context.db.activities.values()].find(row => row.sport_type === 100 && row.distance_m >= 5000
+    && starts.some(edge => edge > row.avg_hr - 6 && edge <= row.avg_hr - 3));
+  assert.ok(run, 'the made-up year has such a run');
+  const edge = starts.find(start => start > run.avg_hr - 6 && start <= run.avg_hr - 3);
+  const below = starts.indexOf(edge);            // index of the zone under the edge
+  const lapsBelow = edge - (run.avg_hr - 6);     // laps before the heart rate reaches the edge
+  assert.ok(run.hr_zone_s[below] > 0 && run.hr_zone_s[below + 1] > 0, JSON.stringify(run.hr_zone_s));
+  // Laps are a kilometre each at a nearly even pace, so the early laps' share of the time is
+  // close to their share of the distance.
+  const share = run.hr_zone_s[below] / run.duration_s;
+  const expected = (lapsBelow * 1000) / run.distance_m;
+  assert.ok(Math.abs(share - expected) < 0.05, `${share.toFixed(3)} of the time against ${expected.toFixed(3)} of the distance`);
+  assert.ok(Math.abs(run.hr_zone_s.reduce((sum, seconds) => sum + seconds, 0) - run.duration_s) <= ZONES.length);
+  assert.equal(run.hr_zone_s.slice(0, below).reduce((sum, seconds) => sum + seconds, 0), 0, 'nothing under the first lap\'s zone');
+});
+
+test('time in zone works back through the whole stored year, and nothing is asked twice', async () => {
+  const context = setup();
+  await untilSettled(context);
+  const rows = [...context.db.activities.values()];
+  assert.ok(rows.every(row => row.zones_at), 'every stored workout is done');
+  assert.ok(rows.some(row => row.local_date < addDays(TODAY, -300) && row.hr_zone_s), 'including the oldest months');
+  const asked = lapCalls(context).map(call => call.args.labelId);
+  assert.equal(new Set(asked).size, asked.length);
+  const before = context.client.calls.length;
+  await context.sync();
+  assert.equal(lapCalls(context, before).length, 0);
+});
+
+test('laps already stored for a workout cost no request', async () => {
+  const context = setup();
+  await context.sync();
+  const done = newestFirst(context.db).slice(0, ZONES_PER_RUN);
+  // As if their zones had never been worked out: the laps are still stored.
+  for (const row of done) Object.assign(row, { hr_zone_s: null, zones_at: null });
+  const before = context.client.calls.length;
+  const state = await context.sync();
+  assert.equal(state.lastRun.zones, ZONES_PER_RUN);
+  assert.equal(lapCalls(context, before).length, 0);
+  assert.ok(done.every(row => context.db.activities.get(row.label_id).hr_zone_s));
+});
+
+test('laps Coros cannot give are tried three times, then the workout counts whole in the zone of its average', async () => {
+  const context = setup();
+  context.account.override = name => (name === 'queryActivityLapData' ? 'Something else entirely' : undefined);
+  const first = await context.sync();
+  assert.equal(first.lastRun.error, null);
+  assert.equal(first.lastRun.zones, 0);
+  const tried = [...context.db.activities.values()].filter(row => row.laps_tries > 0).map(row => row.label_id);
+  assert.equal(tried.length, ZONES_PER_RUN);
+  for (let turn = 1; turn < MAX_LAPS_TRIES; turn += 1) await context.sync();
+  for (const id of tried) {
+    const row = context.db.activities.get(id);
+    assert.equal(row.laps_tries, MAX_LAPS_TRIES);
+    assert.ok(row.zones_at);
+    assert.deepEqual(row.hr_zone_s.filter(seconds => seconds > 0), [row.duration_s], 'one zone holds the whole workout');
+  }
+  const before = context.client.calls.length;
+  await context.sync();
+  assert.ok(lapCalls(context, before).every(call => !tried.includes(call.args.labelId)), 'not asked a fourth time');
+});
+
+test('without a threshold heart rate from Coros, or the columns to keep them in, no laps are fetched', async () => {
+  const noThreshold = setup();
+  const upsertDaily = noThreshold.db.upsertDaily.bind(noThreshold.db);
+  noThreshold.db.upsertDaily = rows => upsertDaily(rows.map(({ threshold_hr, ...row }) => row));
+  const state = await noThreshold.sync();
+  assert.equal(state.lastRun.error, null);
+  assert.equal(lapCalls(noThreshold).length, 0);
+  assert.equal(state.lastRun.zones, 0);
+  assert.ok([...noThreshold.db.activities.values()].every(row => !row.zones_at), 'left to be worked out once a threshold arrives');
+
+  // A database that has not had the new columns added answers "nothing to do".
+  const noColumns = setup();
+  noColumns.db.activitiesNeedingZones = async () => [];
+  await noColumns.sync();
+  assert.equal(lapCalls(noColumns).length, 0);
+});
+
+test('time in zone stays inside the run\'s budget', async () => {
+  const context = setup();
+  const state = await context.sync({ budget: 14 });
+  assert.equal(state.lastRun.error, null);
+  assert.ok(context.client.calls.length <= 14);
+  assert.ok(state.lastRun.zones <= ZONES_PER_RUN);
+  assert.equal(lapCalls(context).length, state.lastRun.zones);
 });

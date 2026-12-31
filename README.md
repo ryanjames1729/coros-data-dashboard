@@ -194,10 +194,17 @@ weeks, and the status screen draws it for the last 12 months, over a shaded yell
 | Training time: the last 7 days against the average of the four weeks before | at least double, and at least 5 hours | |
 | Rest days | 10 training days in a row | |
 | Climbing or bouldering | 3 days in a row | |
+| Hard zones: the share of the last 7 days' workout time in heart-rate zone 3 and above | more than 50%, with at least 90 minutes counted | |
 
 - The day is **red** when the load ratio is red, when it is yellow while HRV, resting heart
-  rate or sleep is flagged too, or when all three of those are flagged at once. It is
-  **yellow** when anything else is flagged, and **green** otherwise.
+  rate, sleep or the hard zones are flagged too, or when HRV, resting heart rate and sleep
+  are all flagged at once. It is **yellow** when anything else is flagged, and **green**
+  otherwise.
+- **Hard zones** uses each workout's time in every heart-rate zone (see *Time in zone* under
+  Insights). Every workout with a heart rate counts, easy hikes included, because easy time
+  is what balances hard time. The status screen shows today's 7-day figure, and its list of
+  yellow and red weeks marks each week this rule changed and what the week would have been
+  without it. Older weeks fill in as the sync works back through the year.
 - Only the load ratio can lead to red on its own, because it is the one figure that weighs how
   hard each session was. Hours alone cannot tell a recovery hike from a long trail run.
 - **Recovery sessions are not training.** A session Coros scores at 40 training load an hour
@@ -271,7 +278,7 @@ The calculations are in [`src/metrics.js`](src/metrics.js) (`normalRanges`, `mov
 ## Insights
 
 The Insights tab shows what the stored year says that single workouts and single days do not.
-Choose 3, 6 or 12 months for the first five charts. Every chart has a line of text above it
+Choose 3, 6 or 12 months for the first six charts. Every chart has a line of text above it
 that follows your finger, and a **Show as a table** link with the same numbers.
 
 - **Training time** is one bar per week, Monday to Sunday, split by sport, with a line for the
@@ -300,6 +307,18 @@ that follows your finger, and a **Show as a table** link with the same numbers.
   cadence. Cadence also rises with pace, so read the line and not single runs; touching a
   run gives its pace as well. Set a **cadence target** in Settings (140 to 220, or none) and
   it is drawn as a dashed line, with how far the line is from it.
+- **Time in zone** is the share of each week's workout time your heart rate spent in zone 3
+  and above, as a line, with the status's 50% limit dashed across it. The table gives the
+  time in every zone for each week. Coros sends no time in zone, so the app works it out:
+  each lap counts in the zone of its average heart rate, against the threshold heart rate
+  Coros held that day, and a workout without usable laps counts whole in the zone of its
+  average heart rate. A hard effort shorter than a lap is smoothed into the lap, so the true
+  share is a little higher than shown, and the Coros app's own figures will differ somewhat.
+  A week with under 90 minutes counted is not judged. The hourly sync fetches the laps
+  itself: up to 5 workouts a run, newest first, back through the stored twelve months, so a
+  first year takes two to three days to fill in. This needs three new columns: run
+  [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor once more after
+  updating. Until then nothing is fetched and the rest of the app works as before.
 - **Recovery** is how far heart rate fell in the first minute after each run and ride, with
   the same six-week middle line as Efficiency. The hourly sync fetches these readings by
   itself: up to 5 per run, newest first, for workouts from the last 90 days.

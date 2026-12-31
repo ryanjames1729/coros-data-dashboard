@@ -4,6 +4,7 @@
 //   Efficiency       distance covered per heartbeat, workout by workout, for running and cycling
 //   Pace against heart rate  each run's pace zone and heart-rate zone, as two lines over time
 //   Cadence          average steps a minute, run by run, against a target
+//   Time in zone     the share of each week's workout time in heart-rate zone 3 and above
 //   Recovery         how far heart rate fell in the minute after each run and ride
 //   The morning after  next-morning HRV and resting heart rate, by how hard the day was
 
@@ -11,7 +12,7 @@ import {
   api, el, addDays, formatDate, formatDay, formatDuration, formatPace, formatSpeed, distanceUnit, localToday, plural,
   segments, keyItem,
 } from '../api.js';
-import { chartGroup, stackedBars, scatterTrend, zoneLines } from '../charts.js';
+import { chartGroup, stackedBars, scatterTrend, zoneLines, trendChart } from '../charts.js';
 
 // What the viewer was looking at, kept while they move between tabs.
 const view = { weeks: 26, sport: null, recoverySport: null, zoneKind: null };
@@ -424,6 +425,96 @@ function cadenceCard(data, weeksShown) {
       el('a', { href: '#/settings' }, 'Settings'), '.'));
 }
 
+// ── Time in zone ────────────────────────────────────────────────────────────
+
+function zoneTimeCard(data, weeksShown) {
+  const zoneTime = data.zoneTime;
+  if (!zoneTime || zoneTime.weeks.length === 0) return null;
+  const { limitPct, hardZone, zones, recent, waiting } = zoneTime;
+  const hard = `zone ${hardZone} and above`;
+  const least = formatDuration(zoneTime.minMinutes * 60);
+  const still = waiting > 0 && el('p', { className: 'muted small' },
+    `Time in zone is still being worked out for ${plural(waiting, 'workout')}. The sync does a few each hour, newest first.`);
+
+  if (!zoneTime.hasData) {
+    return el('section', { className: 'card stack' },
+      el('h2', {}, 'Time in zone'),
+      el('p', { className: 'muted' }, 'No workout has its time in each heart-rate zone worked out yet.'),
+      still);
+  }
+
+  const weeks = zoneTime.weeks.slice(-weeksShown);
+  let lastMonth = null;
+  const monthAt = weeks.map((week, index) => {
+    const month = week.start.slice(0, 7);
+    const first = month !== lastMonth && index > 0;
+    lastMonth = month;
+    if (!first) return null;
+    if (weeks.length > 30 && Number(month.slice(5)) % 2 === 0) return null;
+    return formatDay(week.start, { month: 'short' });
+  });
+  const zoneParts = week => zones.filter(({ zone }) => week.seconds[zone - 1] > 0)
+    .map(({ zone }) => `Z${zone} ${formatDuration(week.seconds[zone - 1])}`).join(' · ');
+  const readout = index => {
+    const week = weeks[index ?? weeks.length - 1];
+    const name = `Week of ${shortDay(week.start)}${week.inProgress ? ' (so far)' : ''}`;
+    if (week.totalS <= 0) return [el('strong', {}, `${name}: no workout time with heart rate`)];
+    return [
+      el('strong', {}, week.pct === null ? `${name}: too little to judge` : `${name}: ${week.pct}% in ${hard}`),
+      week.pct !== null && (week.over ? `, over the ${limitPct}% line` : ''),
+      el('br'),
+      `${formatDuration(week.totalS)} counted · ${zoneParts(week)}`,
+    ];
+  };
+  const judged = weeks.filter(week => week.pct !== null);
+  const over = judged.filter(week => week.over).length;
+
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Time in zone'),
+    el('p', { className: 'muted small' }, `How much of each week's workout time your heart rate spent in ${hard}.`),
+    recent && recent.pct !== null && el('p', { className: 'hero figure' },
+      el('strong', {}, `${recent.pct}%`), el('span', {}, ` in ${hard}`)),
+    recent && recent.pct !== null && el('p', {},
+      `Of the ${formatDuration(recent.totalS)} with heart rate in the last 4 whole weeks. `
+      + (judged.length > 0 ? `${over === 0 ? 'No week' : plural(over, 'week')} of the ${judged.length} shown ${over === 1 ? 'is' : (over === 0 ? 'is' : 'are')} over the ${limitPct}% line.` : '')),
+    judged.length === 0
+      ? el('p', { className: 'muted' }, `No week in this period has ${least} of workout time with heart rate, so there is nothing to draw.`)
+      : [
+        trendChart({
+          days: weeks.map(week => week.start),
+          lines: [{ values: weeks.map(week => week.pct) }],
+          dots: true, min: 0, max: 100, stepSize: 25, size: '',
+          reference: { value: limitPct, label: `Flagged above ${limitPct}%` },
+          group: chartGroup(),
+          readoutLines: 3,
+          formatTick: value => `${Math.round(value)}%`,
+          tickLabel: index => monthAt[index],
+          readout,
+          summary: `The share of workout time in heart-rate ${hard} for each of the last ${weeks.length} weeks, against a dashed line at ${limitPct}%. `
+            + `${over === 0 ? 'No week is' : `${plural(over, 'week')} ${over === 1 ? 'is' : 'are'}`} over it. The table below has every value.`,
+        }),
+        el('p', { className: 'muted small' }, 'One point per week, Monday to Sunday. Touch the chart to read a week.'),
+      ],
+    el('details', {},
+      el('summary', {}, 'Show as a table'),
+      el('div', { className: 'table-scroll' },
+        el('table', { className: 'laps' },
+          el('thead', {}, el('tr', {},
+            el('th', { scope: 'col' }, 'Week of'), el('th', { scope: 'col' }, `Z${hardZone}+`),
+            zones.map(({ zone, name }) => el('th', { scope: 'col', title: name }, `Z${zone}`)))),
+          el('tbody', {}, [...weeks].reverse().map(week => el('tr', {},
+            el('th', { scope: 'row' }, shortDay(week.start)),
+            el('td', {}, week.pct === null ? '–' : `${week.pct}%`),
+            zones.map(({ zone }) => el('td', {}, week.seconds[zone - 1] > 0 ? formatDuration(week.seconds[zone - 1]) : '–')))))))),
+    still,
+    el('p', { className: 'muted small' },
+      'Each lap counts in the zone of its average heart rate, using the threshold heart rate Coros had that day; '
+      + 'a workout without laps counts whole in the zone of its average. Hard efforts shorter than a lap are smoothed out, '
+      + `so the true share is a little higher. Weeks with under ${least} counted are not judged. `
+      + `The training status flags any 7 days above ${limitPct}%: see `,
+      el('a', { href: '#/status' }, 'Status'), '.'));
+}
+
 // ── Recovery ────────────────────────────────────────────────────────────────
 
 function recoveryBody(data, sport, weeksShown) {
@@ -622,7 +713,7 @@ export async function insights() {
   const ranged = el('div', { className: 'stack ranged' });
   const draw = () => ranged.replaceChildren(...[
     volumeCard(data, view.weeks), efficiencyCard(data, view.weeks), zoneFitCard(data, view.weeks),
-    cadenceCard(data, view.weeks), recoveryCard(data, view.weeks),
+    cadenceCard(data, view.weeks), zoneTimeCard(data, view.weeks), recoveryCard(data, view.weeks),
   ].filter(Boolean));
   draw();
 

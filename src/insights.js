@@ -6,12 +6,14 @@
 //   efficiency     distance covered per heartbeat, workout by workout, for running and cycling
 //   recoveryTrend  how far heart rate fell in the minute after each run and ride
 //   cadenceTrend   average steps a minute, run by run
+//   zoneWeeks      time in each heart-rate zone week by week, and the share in the hard zones
 //   loadResponse   the next morning's HRV and resting heart rate, grouped by how hard the day was
 //   (zoneFit, pace zone against heart-rate zone run by run, is in src/zones.js)
 
 import { SPORT_GROUPS, sportGroup } from '../config/sports.js';
 import { addDays, daysBetween, isDay, weekStart, normalRanges } from './metrics.js';
-import { zoneFit, TRAIL_RUN } from './zones.js';
+import { zoneFit, TRAIL_RUN, ZONES, HARD_ZONE, hardSharePct } from './zones.js';
+import { THRESHOLDS } from '../config/thresholds.js';
 
 export const VOLUME_WEEKS = 53;
 export const INSIGHT_DAYS = 365;
@@ -313,6 +315,55 @@ export function cadenceTrend(rows, { today, days = INSIGHT_DAYS } = {}) {
   return { points, trend: points.map(point => (point.trail ? null : trendOn.get(point.id))), change };
 }
 
+// ── Time in zone, week by week ──────────────────────────────────────────────
+
+// Each workout's stored seconds in every heart-rate zone (hr_zone_s, worked out by the sync),
+// added up by Monday-to-Sunday week over the same weeks as weeklyVolume. `pct` is the share of
+// the week's counted time in the hard zones; null for a week with too little counted time to
+// judge, by the same minimum the status uses for its 7 days. `waiting` is how many workouts
+// with a heart rate have no zone times yet.
+//   -> { weeks: [{ start, inProgress, seconds: [×6], totalS, hardS, pct, over }], recent,
+//        limitPct, minMinutes, hardZone, zones: [{ zone, name }], waiting, hasData }
+export function zoneWeeks(rows, { today, weeks = VOLUME_WEEKS, limits = THRESHOLDS.intensity } = {}) {
+  const usable = rows.filter(row => isDay(row.local_date) && row.local_date <= today);
+  const shape = {
+    limitPct: limits.hardSharePct, minMinutes: limits.minMinutes, hardZone: HARD_ZONE,
+    zones: ZONES.map(({ n, name }) => ({ zone: n, name })),
+  };
+  if (usable.length === 0) return { weeks: [], recent: null, ...shape, waiting: 0, hasData: false };
+  const thisWeek = weekStart(today);
+  const firstStored = weekStart(usable.reduce((first, row) => (row.local_date < first ? row.local_date : first), today));
+  const earliest = addDays(thisWeek, -7 * (weeks - 1));
+  const from = firstStored > earliest ? firstStored : earliest;
+
+  const byWeek = new Map();
+  for (let start = from; start <= thisWeek; start = addDays(start, 7)) {
+    byWeek.set(start, { start, inProgress: start === thisWeek, seconds: new Array(ZONES.length).fill(0) });
+  }
+  let waiting = 0;
+  for (const row of usable) {
+    const week = byWeek.get(weekStart(row.local_date));
+    if (!week) continue;
+    if (!Array.isArray(row.hr_zone_s)) {
+      if (positive(Number(row.avg_hr))) waiting += 1;
+      continue;
+    }
+    row.hr_zone_s.forEach((seconds, index) => { if (index < ZONES.length && positive(seconds)) week.seconds[index] += seconds; });
+  }
+
+  const judged = (seconds) => {
+    const totalS = seconds.reduce((sum, value) => sum + value, 0);
+    const hardS = seconds.slice(HARD_ZONE - 1).reduce((sum, value) => sum + value, 0);
+    const enough = totalS >= limits.minMinutes * 60;
+    return { totalS, hardS, pct: null, over: false, ...(enough ? hardSharePct(hardS, totalS, limits.hardSharePct) : {}) };
+  };
+  const list = [...byWeek.values()].map(week => ({ ...week, ...judged(week.seconds) }));
+  const whole = list.filter(week => !week.inProgress).slice(-AVERAGE_WEEKS);
+  const sums = whole.reduce((total, week) => total.map((value, index) => value + week.seconds[index]), new Array(ZONES.length).fill(0));
+  const recent = whole.length === AVERAGE_WEEKS ? judged(sums) : null;
+  return { weeks: list, recent, ...shape, waiting, hasData: list.some(week => week.totalS > 0) };
+}
+
 // ── What the Insights screen asks for ───────────────────────────────────────
 
 // `activities` may carry effort_speed_mps, cadence and recovery (see /api/insights in server.js);
@@ -328,6 +379,7 @@ export function buildInsights({ activities, daily, today }) {
     zoneFit: zoneFit(activities, daily, { today, from: addDays(today, -(INSIGHT_DAYS - 1)) }),
     recovery: recoveryTrend(activities, { today }),
     cadence: cadenceTrend(activities, { today }),
+    zoneTime: zoneWeeks(activities, { today }),
     response: loadResponse(activities, daily, { today }),
   };
 }

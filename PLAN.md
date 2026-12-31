@@ -19,7 +19,7 @@ himself, and the build stops after each for his go-ahead.
 - [x] M10 Run and ride analysis on the workout page (approved 2026-12-31; built and tested with made-up data and checked privately against Ryan's two run files; Ryan to run acceptance check 9)
 - [x] M11 Zones, and comparisons across runs (approved 2026-12-31; built and tested with made-up data and checked privately against Ryan's two run files and two zone screenshots; Ryan to run acceptance checks 10 and 11)
 - [x] M12 Insights: pace against heart rate as lines, and a cadence trend (approved 2026-12-31; built and tested with made-up data; Ryan to run acceptance checks 12 and 13)
-- [ ] M13 Time in zone for every workout, and zone intensity in the status
+- [x] M13 Time in zone for every workout, and zone intensity in the status (built and tested with made-up data; Ryan to run `supabase/schema.sql` again, then acceptance check 14 and the replay)
 - [ ] M14 Planned workouts on the calendar
 
 ## How it fits together
@@ -527,7 +527,7 @@ that reads them together, the way heart-rate drift does.
   - **The sync fetches laps itself.** Up to 5 workouts a run, newest first, back through the
     stored twelve months, each asked once (three tries if Coros cannot answer). It runs
     after summaries and recovery readings and inside the existing budget of 40 requests a
-    run. A workout page that is opened first still fetches its own, as today. Two new
+    run. A workout page that is opened first still fetches its own, as today. Three new
     columns on `activities`, so `supabase/schema.sql` is run once more; until then nothing
     is fetched and the app works as before.
   - **Intensity on Insights.** Week by week, the share of training time in Z3 and above as
@@ -549,6 +549,18 @@ that reads them together, the way heart-rate drift does.
   files. Then Ryan runs acceptance check 14 and looks at the replay.
 - **Routing:** sonnet, medium effort, main thread. If the replay marks many more weeks than
   Ryan expects, tuning the rule is a judgement call: opus for that step.
+- **As built (2026-12-31):** 19 files against about 16 planned. `src/activity.js`,
+  `src/alerts.js` and `public/views/home.js` needed no change: the sync reuses the lap
+  reader as it is, and Home and the email already print whatever reasons the status gives.
+  `public/charts.js` changed instead (the weekly line needed a dashed limit and a fixed
+  0 to 100% scale), and `tests/db.test.js` and `tests/insights.test.js` gained tests. Three
+  columns, not two: the zone times, when they were worked out, and a count of failed lap
+  requests. The status download now carries each workout's zone times, so the rule can be
+  tuned against a real year. 296 tests pass. Browser run on a phone in light and dark, at
+  320 px and on a desktop: no sideways scroll, no console errors. Time in zone checked
+  privately on Ryan's two run files: every lap's time was counted and the totals match the
+  workout's length. Not checked: the Coros app's own time-in-zone figures (acceptance check
+  14), and the Supabase versions of the new database calls against a real database.
 
 ### M14 Planned workouts on the calendar
 

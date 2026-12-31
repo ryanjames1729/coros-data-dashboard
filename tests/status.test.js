@@ -8,7 +8,8 @@ import { addDays } from '../src/metrics.js';
 
 const today = '2030-06-30';   // a Sunday
 
-// A calm ten weeks: an hour's run on Monday, Wednesday, Friday and Saturday; steady readings.
+// A calm ten weeks: an hour's easy run on Monday, Wednesday, Friday and Saturday (ten minutes in
+// heart-rate zone 1, fifty in zone 2); steady readings.
 function calm() {
   const activities = [];
   const daily = [];
@@ -16,7 +17,9 @@ function calm() {
   for (let back = 69; back >= 0; back -= 1) {
     const day = addDays(today, -back);
     const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
-    if ([1, 3, 5, 6].includes(weekday)) activities.push({ label_id: String(id++), sport_type: 100, local_date: day, duration_s: 3600 });
+    if ([1, 3, 5, 6].includes(weekday)) {
+      activities.push({ label_id: String(id++), sport_type: 100, local_date: day, duration_s: 3600, hr_zone_s: [600, 3000, 0, 0, 0, 0] });
+    }
     daily.push({
       day, hrv_avg: 58 + (back % 5), test_rhr: 50 + (back % 3), sleep_asleep_min: 430 + (back % 4) * 5,
       load_7d: 80, load_6w: 80, load_ratio: 1.0,
@@ -37,7 +40,7 @@ test('a calm stretch is green, with every check listed', () => {
   const status = statusFor(today, calm());
   assert.equal(status.level, 'green');
   assert.deepEqual(status.reasons, []);
-  assert.deepEqual(status.checks.map(entry => entry.key), ['loadRatio', 'hrv', 'rhr', 'sleep', 'time', 'noRest']);
+  assert.deepEqual(status.checks.map(entry => entry.key), ['loadRatio', 'hrv', 'rhr', 'sleep', 'time', 'noRest', 'intensity']);
   assert.ok(status.checks.every(entry => entry.state === 'ok'), JSON.stringify(status.checks));
 });
 
@@ -273,7 +276,103 @@ test('today can be later than the last stored day', () => {
   assert.equal(check(status, 'hrv').state, 'ok', 'the 7-day average still has six readings');
 });
 
+// ── Hard zones ──────────────────────────────────────────────────────────────
+
+// The calm weeks with the last 7 days' four runs given these zone times instead.
+const zonesLately = (zones, data = calm()) => ({
+  ...data,
+  activities: data.activities.map(row => (row.local_date > addDays(today, -7) ? { ...row, hr_zone_s: zones } : row)),
+});
+
+test('hard zones: more than half of the last 7 days in zone 3 and above is yellow; exactly half is not', () => {
+  const half = statusFor(today, zonesLately([0, 1800, 1200, 600, 0, 0]));
+  assert.equal(check(half, 'intensity').state, 'ok');
+  assert.equal(half.level, 'green');
+  assert.match(check(half, 'intensity').text, /^50% of your workout time in the last 7 days was in zone 3 and above \(2h 00m of 4h 00m; flagged above 50%\)/);
+  assert.deepEqual(half.intensity, { totalS: 14400, hardS: 7200, pct: 50 });
+
+  const over = statusFor(today, zonesLately([0, 1790, 1200, 610, 0, 0]));
+  assert.equal(check(over, 'intensity').state, 'yellow');
+  assert.equal(over.level, 'yellow', 'yellow by itself, never red');
+  assert.equal(over.because, null);
+  assert.match(check(over, 'intensity').text, /^51% .* more than 50%\.$/, 'a share just over the line never reads as 50%');
+  assert.deepEqual(over.reasons.map(reason => [reason.key, reason.kind, reason.state]), [['intensity', 'intensity', 'yellow']]);
+  assert.equal(over.levelWithoutIntensity, 'green');
+});
+
+test('hard zones are not judged on under 90 minutes, and are unknown without any zone times', () => {
+  // Only the last run has zone times: 80 minutes, all of it hard.
+  const data = calm();
+  const lastRun = data.activities[data.activities.length - 1].label_id;
+  const little = {
+    ...data,
+    activities: data.activities.map(row => (row.local_date > addDays(today, -7)
+      ? { ...row, hr_zone_s: row.label_id === lastRun ? [0, 0, 0, 4800, 0, 0] : null } : row)),
+  };
+  assert.equal(check(statusFor(today, little), 'intensity').state, 'ok');
+  assert.match(check(statusFor(today, little), 'intensity').text, /1h 20m .* too little to judge/);
+  assert.equal(statusFor(today, little).intensity, null);
+
+  const none = statusFor(today, zonesLately(null));
+  assert.equal(check(none, 'intensity').state, 'unknown');
+  assert.equal(none.level, 'green', 'missing data is not bad news');
+
+  const enough = { ...little, activities: little.activities.map(row => (row.label_id === lastRun ? { ...row, hr_zone_s: [0, 0, 0, 5400, 0, 0] } : row)) };
+  assert.equal(check(statusFor(today, enough), 'intensity').state, 'yellow', '90 minutes is enough');
+});
+
+test('hard zones count easy time from recovery sessions, which balances the hard time', () => {
+  const hard = zonesLately([0, 1500, 1500, 600, 0, 0]);   // 58% hard
+  assert.equal(statusFor(today, hard).level, 'yellow');
+  // A two-hour easy hike, scored lightly by Coros: not training, but easy time all the same.
+  const hike = { label_id: 'hike', sport_type: 104, local_date: addDays(today, -1), duration_s: 7200, training_load: 20, hr_zone_s: [7200, 0, 0, 0, 0, 0] };
+  const balanced = statusFor(today, { ...hard, activities: [...hard.activities, hike] });
+  assert.equal(check(balanced, 'intensity').state, 'ok');
+  assert.match(check(balanced, 'intensity').text, /^38% /);
+});
+
+test('hard zones with a yellow load ratio is red; with a recovery flag or a pattern it stays yellow', () => {
+  const hard = zonesLately([0, 600, 1800, 1200, 0, 0]);
+  const withLoad = statusFor(today, lastDays(hard, 1, { load_ratio: 1.4 }));
+  assert.equal(withLoad.level, 'red');
+  assert.equal(withLoad.because, 'Load is up while most of your training is in the hard zones.');
+  assert.equal(withLoad.levelWithoutIntensity, 'yellow');
+
+  const withHrv = statusFor(today, lastDays(hard, 7, { hrv_avg: 40 }));
+  assert.deepEqual([withHrv.level, check(withHrv, 'hrv').state, check(withHrv, 'intensity').state], ['yellow', 'yellow', 'yellow']);
+});
+
+test('the hard-zone rule can be switched off in the thresholds', () => {
+  const { intensity, ...rest } = THRESHOLDS;
+  assert.deepEqual(intensity, { hardSharePct: 50, minMinutes: 90, days: 7 });
+  const data = zonesLately([0, 0, 3600, 0, 0, 0]);
+  const engine = replay({ ...data, today, thresholds: rest });
+  assert.equal(engine.totals.yellow, 0);
+  assert.equal(engine.intensityChanged, 0);
+});
+
 // ── Replay ──────────────────────────────────────────────────────────────────
+
+test('the replay marks the weeks the hard-zone rule changed', () => {
+  // Three weeks ago every run was hard; the ratio was also yellow that Friday.
+  const data = calm();
+  const from = addDays(today, -20);   // that week's Monday
+  const to = addDays(today, -14);
+  data.activities = data.activities.map(row => (row.local_date >= from && row.local_date <= to ? { ...row, hr_zone_s: [0, 600, 2400, 600, 0, 0] } : row));
+  const plain = replay({ ...data, today });
+  const week = plain.weeks.find(entry => entry.start === from);
+  assert.deepEqual([week.level, week.levelWithoutIntensity], ['yellow', 'green']);
+  assert.deepEqual(week.reasons.map(reason => reason.name), ['Hard zones']);
+  // The 7-day window carries the hard week into the days after it.
+  assert.ok(plain.intensityChanged >= 1 && plain.intensityChanged <= 2);
+  assert.equal(plain.weeks.filter(entry => entry.level !== 'green').length, plain.intensityChanged);
+  assert.equal(plain.weeks[0].levelWithoutIntensity, 'green');
+
+  data.daily = data.daily.map(row => (row.day === addDays(today, -16) ? { ...row, load_ratio: 1.4 } : row));
+  const both = replay({ ...data, today }).weeks.find(entry => entry.start === from);
+  assert.deepEqual([both.level, both.levelWithoutIntensity], ['red', 'yellow']);
+});
+
 
 test('the replay gives each week its worst day and what was flagged', () => {
   // A hard week three weeks ago: ratio 1.6 on its Wednesday to Friday.

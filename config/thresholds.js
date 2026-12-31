@@ -31,6 +31,15 @@ export const THRESHOLDS = {
     shortNights: 3,       // flagged when this many were short
   },
 
+  // Time in the hard heart-rate zones (zone 3 and above) as a share of all workout time with
+  // heart rate in the last 7 days, easy sessions included. Yellow by itself; red together with
+  // a yellow load ratio.
+  intensity: {
+    hardSharePct: 50,     // more than this share in zone 3 and above
+    minMinutes: 90,       // not judged when fewer minutes than this were counted
+    days: 7,
+  },
+
   noRestDays: { yellow: 10 },     // this many training days in a row, or more
   climbingDays: { yellow: 3 },    // climbing or bouldering this many days in a row, or more
 };

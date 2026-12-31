@@ -7,7 +7,7 @@ import { createApp } from '../server.js';
 import { createDb } from '../src/db.js';
 import { addDays } from '../src/metrics.js';
 import {
-  quantile, weeklyVolume, ratioSeries, efficiency, recoveryTrend, cadenceTrend, clampCadence, loadResponse, buildInsights,
+  quantile, weeklyVolume, ratioSeries, efficiency, recoveryTrend, cadenceTrend, clampCadence, loadResponse, buildInsights, zoneWeeks,
   EFFICIENCY_MIN_S, RESPONSE_MIN_MORNINGS,
 } from '../src/insights.js';
 import { runSync } from '../src/sync.js';
@@ -244,6 +244,39 @@ test('the morning after leaves out what it cannot judge', () => {
   const blind = loadResponse(activities, daily.map(row => ({ ...row, hrv_avg: null })), { today: TODAY });
   assert.ok(blind.signals.find(signal => signal.key === 'hrv').groups.every(group => group.mornings === 0 && group.median === null));
   assert.equal(blind.ready, true, 'resting heart rate still has enough');
+});
+
+test('time in zone adds up by week, with the hard share judged only on enough time', () => {
+  // 2030-03-10 is a Sunday; its week starts on Monday the 4th.
+  const row = (id, day, zones, avgHr = 150) => ({ label_id: id, sport_type: 100, local_date: day, duration_s: 3600, avg_hr: avgHr, hr_zone_s: zones });
+  const rows = [
+    row('a', '2030-02-18', [0, 3000, 600, 0, 0, 0]),
+    row('b', '2030-02-20', [600, 1200, 1200, 600, 0, 0]),
+    row('c', '2030-02-27', [0, 0, 1800, 1800, 0, 0]),          // an hour only: too little to judge
+    row('d', '2030-03-05', [0, 1799, 1200, 601, 0, 0]),
+    row('e', '2030-03-06', [0, 1799, 1200, 601, 0, 0]),
+    row('f', '2030-03-07', null),                              // not worked out yet
+    row('g', '2030-03-08', null, null),                        // no heart rate: nothing to wait for
+    row('h', '2030-03-09', undefined),                         // a database without the column
+  ];
+  const result = zoneWeeks(rows, { today: '2030-03-10' });
+  assert.deepEqual(result.weeks.map(week => week.start), ['2030-02-18', '2030-02-25', '2030-03-04']);
+  assert.deepEqual(result.weeks[0], {
+    start: '2030-02-18', inProgress: false, seconds: [600, 4200, 1800, 600, 0, 0], totalS: 7200, hardS: 2400, pct: 33, over: false,
+  });
+  assert.deepEqual([result.weeks[1].totalS, result.weeks[1].pct, result.weeks[1].over], [3600, null, false]);
+  assert.deepEqual([result.weeks[2].inProgress, result.weeks[2].pct, result.weeks[2].over], [true, 51, true], 'just over half never reads as 50%');
+  assert.equal(result.waiting, 2);
+  assert.equal(result.recent, null, 'needs four whole weeks');
+  assert.deepEqual([result.limitPct, result.minMinutes, result.hardZone, result.hasData], [50, 90, 3, true]);
+  assert.deepEqual(result.zones.map(entry => entry.zone), [1, 2, 3, 4, 5, 6]);
+
+  const longer = zoneWeeks([row('z', '2030-01-28', [0, 3000, 600, 0, 0, 0]), row('y', '2030-02-05', [0, 3600, 0, 0, 0, 0]), ...rows], { today: '2030-03-10' });
+  // The last four whole weeks: 4 Feb, 11 Feb (off), 18 Feb and 25 Feb.
+  assert.deepEqual(longer.recent, { totalS: 14400, hardS: 6000, pct: 41, over: false });
+
+  assert.deepEqual(zoneWeeks([], { today: '2030-03-10' }).weeks, []);
+  assert.equal(zoneWeeks([row('n', '2030-03-05', null)], { today: '2030-03-10' }).hasData, false);
 });
 
 test('the Insights page holds all three and says when there is nothing', () => {

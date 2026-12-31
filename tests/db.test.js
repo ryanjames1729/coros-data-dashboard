@@ -334,3 +334,71 @@ test('the stand-in database keeps recovery readings and counts failed tries', as
   for (let turn = 0; turn < 3; turn += 1) await db.noteDetailFailure('3');
   assert.deepEqual(await db.activitiesNeedingDetail(5, '2029-01-01'), [], 'left alone after three tries');
 });
+
+// ── Time in zone ────────────────────────────────────────────────────────────
+
+test('Supabase: the activity list asks for time in zone, and reads without it until the column exists', async () => {
+  const withColumn = recordingClient(() => ({ data: [{ label_id: '1', hr_zone_s: [60, 0, 0, 0, 0, 0] }], error: null }));
+  assert.deepEqual(await createSupabaseDb(withColumn).listActivities({ from: '2030-01-01' }), [{ label_id: '1', hr_zone_s: [60, 0, 0, 0, 0, 0] }]);
+  assert.ok(withColumn.calls.find(call => call[1] === 'select')[2].split(', ').includes('hr_zone_s'));
+
+  for (const code of ['42703', 'PGRST204']) {
+    // The first select names the new column and is refused; the second leaves it out.
+    const client = recordingClient((table, calls) => {
+      const selects = calls.filter(call => call[1] === 'select');
+      return selects[selects.length - 1][2].includes('hr_zone_s')
+        ? { data: null, error: { code, message: 'column activities.hr_zone_s does not exist' } }
+        : { data: [{ label_id: '1' }], error: null };
+    });
+    const db = createSupabaseDb(client);
+    assert.deepEqual(await db.listActivities({ from: '2030-01-01' }), [{ label_id: '1' }]);
+    const asked = client.calls.filter(call => call[1] === 'select').length;
+    assert.equal(asked, 2);
+    await db.listActivities({ from: '2030-01-01' });
+    assert.equal(client.calls.filter(call => call[1] === 'select').length, asked + 1, 'the missing column is not asked for again straight away');
+  }
+
+  const broken = createSupabaseDb(recordingClient(() => ({ data: null, error: { code: '500', message: 'down' } })));
+  await assert.rejects(broken.listActivities(), /read activities: down/);
+});
+
+test('Supabase: a database without the zone columns has nothing to work out and keeps nothing', async () => {
+  for (const code of ['42703', 'PGRST204']) {
+    const db = createSupabaseDb(recordingClient(() => ({ data: null, error: { code, message: 'column activities.zones_at does not exist' } })));
+    assert.deepEqual(await db.activitiesNeedingZones(5), []);
+    assert.equal(await db.saveActivityZones('1', [0, 0, 0, 0, 0, 0]), undefined);
+    assert.equal(await db.noteLapsFailure('1'), 0);
+  }
+  const client = recordingClient(() => ({ data: [], error: null }));
+  await createSupabaseDb(client).activitiesNeedingZones(5);
+  assert.deepEqual(client.calls.filter(call => ['is', 'lt', 'limit'].includes(call[1])),
+    [['activities', 'is', 'zones_at', null], ['activities', 'lt', 'laps_tries', 3], ['activities', 'limit', 5]]);
+  const columns = client.calls.find(call => call[1] === 'select')[2].split(', ');
+  for (const column of ['label_id', 'sport_type', 'local_date', 'duration_s', 'distance_m', 'avg_hr']) assert.ok(columns.includes(column), column);
+
+  const saving = recordingClient(() => ({ data: null, error: null }));
+  await createSupabaseDb(saving).saveActivityZones('9', [10, 20, 30, 0, 0, 0]);
+  const [, , patch] = saving.calls.find(call => call[1] === 'update');
+  assert.deepEqual(patch.hr_zone_s, [10, 20, 30, 0, 0, 0]);
+  assert.ok(patch.zones_at);
+});
+
+test('the stand-in database keeps time in zone, newest first, and counts failed lap fetches', async () => {
+  const db = createMemoryDb();
+  await db.upsertActivities([
+    { label_id: '1', sport_type: 100, local_date: '2030-01-05', start_ts: 5, duration_s: 1800, avg_hr: 140 },
+    { label_id: '2', sport_type: 100, local_date: '2030-01-06', start_ts: 6, duration_s: 3600, avg_hr: 150 },
+    { label_id: '3', sport_type: 200, local_date: '2029-02-01', start_ts: 1, duration_s: 900, avg_hr: null },
+  ]);
+  assert.deepEqual((await db.activitiesNeedingZones(2)).map(row => row.label_id), ['2', '1']);
+  assert.deepEqual(Object.keys((await db.activitiesNeedingZones(1))[0]).sort(), ['avg_hr', 'distance_m', 'duration_s', 'label_id', 'local_date', 'sport_type']);
+  await db.saveActivityZones('2', [0, 3600, 0, 0, 0, 0]);
+  await db.saveActivityZones('1', null);
+  assert.deepEqual((await db.activitiesNeedingZones(5)).map(row => row.label_id), ['3'], 'a workout with nothing to count is still done');
+  assert.deepEqual((await db.listActivities()).map(row => [row.label_id, row.hr_zone_s]), [['3', null], ['1', null], ['2', [0, 3600, 0, 0, 0, 0]]]);
+  assert.deepEqual([await db.noteLapsFailure('3'), await db.noteLapsFailure('3'), await db.noteLapsFailure('3')], [1, 2, 3]);
+  assert.deepEqual(await db.activitiesNeedingZones(5), []);
+  // Syncing the same workout again keeps what was worked out.
+  await db.upsertActivities([{ label_id: '2', sport_type: 100, local_date: '2030-01-06', start_ts: 6, duration_s: 3600, avg_hr: 150 }]);
+  assert.deepEqual((await db.getActivity('2')).hr_zone_s, [0, 3600, 0, 0, 0, 0]);
+});

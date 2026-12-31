@@ -58,16 +58,64 @@ export function paceZone(speedMps, thresholdSpeedMps) {
 // The thresholds in force on a day: the latest Coros sent on or before it, or failing that
 // the first it sent afterwards. Coros gives threshold pace in seconds per kilometre.
 //   -> { hr, speedMps, day } or null when either threshold has never been sent
+const thresholdRow = (dailyRows, day, column) => {
+  const known = dailyRows.filter(row => has(Number(row[column]))).sort((a, b) => (a.day < b.day ? -1 : 1));
+  const before = known.filter(row => row.day <= day);
+  return before.length ? before[before.length - 1] : (known[0] || null);
+};
+
+// The threshold heart rate alone, for sports that have no pace. -> beats per minute, or null
+export function thresholdHrOn(dailyRows, day) {
+  const row = thresholdRow(dailyRows, day, 'threshold_hr');
+  return row ? Number(row.threshold_hr) : null;
+}
+
 export function thresholdsOn(dailyRows, day) {
-  const pick = column => {
-    const known = dailyRows.filter(row => has(Number(row[column]))).sort((a, b) => (a.day < b.day ? -1 : 1));
-    const before = known.filter(row => row.day <= day);
-    return before.length ? before[before.length - 1] : (known[0] || null);
-  };
-  const hr = pick('threshold_hr');
-  const pace = pick('threshold_pace_s');
+  const hr = thresholdRow(dailyRows, day, 'threshold_hr');
+  const pace = thresholdRow(dailyRows, day, 'threshold_pace_s');
   if (!hr || !pace) return null;
   return { hr: Number(hr.threshold_hr), speedMps: 1000 / Number(pace.threshold_pace_s), day: hr.day > pace.day ? hr.day : pace.day };
+}
+
+// ── Time in each heart-rate zone, for any workout ───────────────────────────
+
+export const HARD_ZONE = 3;   // zone 3 and above is "hard" for the intensity rule
+
+// Seconds in each of the six heart-rate zones. Each lap's time goes to the zone of its
+// average heart rate. When the laps with a heart rate cover too little of the workout (a
+// climbing session's laps leave out the rests; some workouts come as one lap or none), the
+// whole workout goes to the zone of its average heart rate instead.
+//   -> [seconds × 6], or null when there is no heart rate or no threshold to judge it by
+export function hrZoneSeconds({ laps = [], durationS = null, avgHr = null }, thresholdHr) {
+  if (!has(thresholdHr)) return null;
+  const usable = laps.filter(lap => has(lap.timeS) && has(lap.avgHr));
+  const covered = usable.reduce((sum, lap) => sum + lap.timeS, 0);
+  const zones = new Array(ZONES.length).fill(0);
+  const byLaps = usable.length > 0 && (!has(durationS) || covered >= durationS * ZONE_MIN_COVER);
+  if (byLaps) for (const lap of usable) zones[hrZone(lap.avgHr, thresholdHr) - 1] += lap.timeS;
+  else if (has(avgHr) && has(durationS)) zones[hrZone(avgHr, thresholdHr) - 1] = durationS;
+  else if (usable.length > 0) for (const lap of usable) zones[hrZone(lap.avgHr, thresholdHr) - 1] += lap.timeS;
+  else return null;
+  return zones.map(seconds => Math.round(seconds));
+}
+
+// What a stored zone list says in a few figures.
+//   -> { totalS, hardS, hardShare, busiest } or null for a workout with nothing counted
+// The share of time in the hard zones as a whole percentage for showing. Rounded down, but
+// never to the limit itself when the true share is over it, so the figure and the verdict agree.
+//   -> { pct, over }
+export function hardSharePct(hardS, totalS, limitPct) {
+  const exact = (hardS / totalS) * 100;
+  const over = exact > limitPct;
+  return { pct: over ? Math.max(Math.floor(exact), limitPct + 1) : Math.floor(exact), over };
+}
+
+export function zoneSummary(zoneSeconds) {
+  if (!Array.isArray(zoneSeconds) || zoneSeconds.length !== ZONES.length) return null;
+  const totalS = zoneSeconds.reduce((sum, seconds) => sum + (has(seconds) ? seconds : 0), 0);
+  if (totalS <= 0) return null;
+  const hardS = zoneSeconds.slice(HARD_ZONE - 1).reduce((sum, seconds) => sum + (has(seconds) ? seconds : 0), 0);
+  return { totalS, hardS, hardShare: round(hardS / totalS, 3), busiest: 1 + zoneSeconds.indexOf(Math.max(...zoneSeconds)) };
 }
 
 // ── One run, lap by lap ─────────────────────────────────────────────────────

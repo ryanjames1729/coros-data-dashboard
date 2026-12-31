@@ -158,6 +158,22 @@ function ratioCard(history) {
     figure);
 }
 
+const changedByZones = week => week.levelWithoutIntensity && week.levelWithoutIntensity !== week.level;
+
+// Today's hard-zone check: the 7-day figure the rule is judged on.
+function hardZonesCard(history) {
+  const check = history.hardZones;
+  if (!check) return null;
+  return el('section', { className: 'card stack' },
+    el('h2', {}, 'Hard zones, last 7 days'),
+    el('ul', { className: 'checklist compact' }, el('li', {},
+      el('span', { className: `dot ${TONE[check.state]}` }),
+      el('div', {},
+        el('strong', {}, `${check.name}: ${STATE_WORD[check.state]}`),
+        el('span', { className: 'muted' }, check.text)))),
+    el('a', { className: 'more-link', href: '#/insights' }, 'Week by week on Insights ›'));
+}
+
 function flaggedCard(history) {
   const flagged = history.weeks.filter(week => week.level !== 'green');
   return el('section', { className: 'card stack' },
@@ -169,7 +185,12 @@ function flaggedCard(history) {
         el('div', {},
           el('strong', {}, `Week of ${shortDay(week.start)}`),
           el('span', {}, weekSummary(week).replace(/^./, letter => letter.toUpperCase())),
-          el('span', { className: 'muted' }, weekReasons(week)))))),
+          el('span', { className: 'muted' }, weekReasons(week)),
+          changedByZones(week) && el('span', { className: 'muted' },
+            `${LEVELS[week.levelWithoutIntensity].word} without the hard-zone rule.`))))),
+    history.intensityChanged > 0 && el('p', { className: 'muted small' },
+      `The hard-zone rule changed ${history.intensityChanged} of these weeks, each marked above. `
+      + 'It can only count workouts whose time in zone has been worked out, so older weeks fill in as the sync works back.'),
     flagged.length > 0 && el('p', { className: 'muted small' },
       'Compare these with how those weeks felt. If weeks that felt fine are flagged, or hard weeks '
       + 'are missing, the numbers below are the ones to change.'));
@@ -186,13 +207,15 @@ function rulesCard(rules) {
       + `the average of the four weeks before, and at least ${rules.trainingTime.minCurrentMin / 60} hours.`],
     ['Rest days', `Yellow after ${rules.noRestDays.yellow} training days in a row.`],
     ['Climbing', `Yellow after climbing ${rules.climbingDays.yellow} days in a row.`],
-  ];
+    rules.intensity && ['Hard zones', `Yellow when more than ${rules.intensity.hardSharePct}% of the last ${rules.intensity.days} days' workout time `
+      + `was in heart-rate zone 3 and above, with at least ${rules.intensity.minMinutes} minutes counted.`],
+  ].filter(Boolean);
   return el('section', { className: 'card stack' },
     el('h2', {}, 'The rules'),
     el('dl', { className: 'rules' }, rows.flatMap(([name, text]) => [el('dt', {}, name), el('dd', { className: 'muted' }, text)])),
     el('p', {}, 'The day is ', el('strong', {}, 'red'),
-      ' when the load ratio is red, when it is yellow while HRV, resting heart rate or sleep is flagged too, '
-      + 'or when all three of those are flagged at once. It is ', el('strong', {}, 'yellow'),
+      ' when the load ratio is red, when it is yellow while HRV, resting heart rate, sleep or the hard zones are flagged too, '
+      + 'or when HRV, resting heart rate and sleep are all flagged at once. It is ', el('strong', {}, 'yellow'),
       ' when anything else is flagged.'),
     el('p', {}, el('strong', {}, 'Recovery sessions'),
       ` are not training. A session Coros scores at ${rules.recovery.maxLoadPerHour} training load an hour or less, and `
@@ -222,5 +245,5 @@ export async function status({ back }) {
       el('h2', {}, 'Nothing to replay yet'),
       el('p', { className: 'muted' }, 'The status is worked out from synced data. Run the first sync from Settings.'))];
   }
-  return [backButton, yearCard(history), ratioCard(history), flaggedCard(history), rulesCard(history.rules), tuneCard()].filter(Boolean);
+  return [backButton, yearCard(history), ratioCard(history), hardZonesCard(history), flaggedCard(history), rulesCard(history.rules), tuneCard()].filter(Boolean);
 }
