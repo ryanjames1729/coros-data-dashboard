@@ -95,10 +95,11 @@ as Coros numbers them.
   minutes counted", and the status replay shows what it would have said over the stored
   year before Ryan relies on it.
 - **Planned workouts on the calendar** (extends must-have 2). Pick a date ahead and plan a
-  workout: sport, distance (or time, for sports without distance) and the zone it is meant
-  to be in, Z1 to Z6. Plans can be changed and deleted. They show on the month view, in the
-  day's list and on Home. Once the day has passed, the plan is set against what Coros
-  recorded: done, changed (different sport, distance or zone) or missed. Plans are kept in
+  workout: sport, distance or time (time only, for sports without distance) and the zone it
+  is meant to be in, Z1 to Z6. Plans can be changed and deleted. They show on the month
+  view, in the day's list and on Home. Once the day has passed, the plan is set against what
+  Coros recorded: done, changed (different sport, distance, time or zone) or missed. Planning
+  a run or a ride by time in place of distance was confirmed by Ryan on 2027-01-01. Plans are kept in
   the dashboard's own database and are never sent to Coros or the watch.
 
 **Also built beyond the six must-haves.** The Phase 4 review listed these as outside the
@@ -177,8 +178,8 @@ Ryan can run each of these himself on the deployed app.
     the share of the last 7 days spent in Z3 and above, and names it as a reason when it is
     over the limit. The 12-month replay shows which past weeks the new reason would have
     changed.
-15. In the Calendar, plan a run for a day next week with a distance and a zone. It shows on
-    that day and on Home. Change it, then delete it. Plan another for today, do the workout,
+15. In the Calendar, plan a run for a day next week with a distance (or a time) and a zone.
+    It shows on that day and on Home. Change it, then delete it. Plan another for today, do the workout,
     sync: the day shows the plan as done, or as changed with what differed. A planned day
     with no workout shows as missed the next day.
 

@@ -755,8 +755,9 @@ One reviewer on opus with fresh context, given SCOPE.md and the diff of M12 to M
 
 **Left for Ryan to decide:**
 
-- **Runs and rides can be planned by time as well as distance.** The scope says distance,
-  or time for sports without distance.
+- **Runs and rides can be planned by time as well as distance.** Decided 2027-01-01: Ryan
+  wants time as an option in place of distance, so this stays as built and SCOPE.md now
+  says so.
 - **Headline figures on the Cadence and Time in zone cards** (the latest trend value, the
   four-week hard-zone share) are not asked for in the scope; they follow the other cards.
 - The cadence chart leaves out runs under 20 minutes, so check 13 needs runs longer than
