@@ -27,7 +27,8 @@
 //   noteDetailFailure(id)        counts a failed attempt, so one bad answer is not asked for ever
 //   (the last three answer with nothing while the database lacks the recovery columns)
 //   activitiesNeedingZones(n)    newest activities whose time in heart-rate zone is not worked out
-//   saveActivityZones(id, zones) seconds in each zone ([×6], or null for nothing to count)
+//   saveActivityZones(id, zones, read)  seconds in each zone ([×6], or null for nothing to count), and for a
+//                                a run its lap-by-lap zone reading (or null)
 //   noteLapsFailure(id)          counts a failed lap fetch → how many so far
 //   (these three, and hr_zone_s in listActivities, do nothing while the database lacks the zone columns)
 //   listPlans({ from, to })      planned workouts, in day order: { id, day, sport, distance_m, duration_s, zone }
@@ -177,7 +178,7 @@ export function createMemoryDb() {
         if (!activities.has(row.label_id)) added += 1;
         activities.set(row.label_id, {
           summary_tries: 0, summary_at: null, recovery: null, detail_at: null, detail_tries: 0,
-          hr_zone_s: null, zones_at: null, laps_tries: 0,
+          hr_zone_s: null, zones_at: null, laps_tries: 0, zone_read: null,
           ...activities.get(row.label_id), ...row,
         });
       }
@@ -277,9 +278,9 @@ export function createMemoryDb() {
         .sort(newestFirst).slice(0, limit)
         .map(({ label_id, sport_type, local_date, duration_s, distance_m, avg_hr }) => ({ label_id, sport_type, local_date, duration_s, distance_m, avg_hr }));
     },
-    async saveActivityZones(labelId, zones) {
+    async saveActivityZones(labelId, zones, read = null) {
       const row = activities.get(labelId);
-      if (row) Object.assign(row, { hr_zone_s: zones ? [...zones] : null, zones_at: new Date().toISOString() });
+      if (row) Object.assign(row, { hr_zone_s: zones ? [...zones] : null, zone_read: read ? { ...read } : null, zones_at: new Date().toISOString() });
     },
     async noteLapsFailure(labelId) {
       const row = activities.get(labelId);
@@ -363,7 +364,8 @@ export function createSupabaseDb(client) {
     return data;
   };
 
-  let noZoneColumnsUntil = 0;
+  let zoneColumnsMissing = 0;       // how many of the newest zone columns this database lacks
+  let zoneColumnsRecheckAt = 0;
   const planDone = (reply, what) => {
     if (reply.error && MISSING_TABLE.includes(reply.error.code)) {
       throw Object.assign(new Error('The planned_workouts table is missing. Run supabase/schema.sql in the Supabase SQL editor.'), { code: 'needs_schema' });
@@ -485,21 +487,23 @@ export function createSupabaseDb(client) {
       }
     },
 
-    // hr_zone_s is asked for too; a database that has not had the zone columns added yet
-    // answers "no such column", and the list is then read without it.
+    // The zone columns are asked for too. A database that has not had them added yet answers
+    // "no such column"; the list is then read with the ones it has (first without zone_read,
+    // then without either), and the fuller list is tried again later, not on every screen.
     async listActivities({ from = '0001-01-01' } = {}) {
       const columns = 'label_id, sport_type, sport_name, local_date, start_ts, duration_s, distance_m, avg_hr, calories, location, '
         + 'training_load, elev_gain_m';
-      const read = list => everyRow('activities', list, ['local_date', 'start_ts', 'label_id'], query => query.gte('local_date', from));
-      if (Date.now() >= noZoneColumnsUntil) {
+      const lists = [`${columns}, hr_zone_s, zone_read`, `${columns}, hr_zone_s`, columns];
+      if (Date.now() >= zoneColumnsRecheckAt) zoneColumnsMissing = 0;
+      for (let skip = zoneColumnsMissing; ; skip += 1) {
         try {
-          return await read(`${columns}, hr_zone_s`);
+          return await everyRow('activities', lists[skip], ['local_date', 'start_ts', 'label_id'], query => query.gte('local_date', from));
         } catch (err) {
-          if (!MISSING_COLUMN.includes(err.code)) throw err;
-          noZoneColumnsUntil = Date.now() + ZONE_COLUMNS_RECHECK_MS;   // look again later, not on every screen
+          if (!MISSING_COLUMN.includes(err.code) || skip === lists.length - 1) throw err;
+          zoneColumnsMissing = skip + 1;
+          zoneColumnsRecheckAt = Date.now() + ZONE_COLUMNS_RECHECK_MS;
         }
       }
-      return read(columns);
     },
 
     async getActivity(labelId) {
@@ -579,9 +583,12 @@ export function createSupabaseDb(client) {
       if (error && MISSING_COLUMN.includes(error.code)) return [];
       return done({ data, error }, 'read activities');
     },
-    async saveActivityZones(labelId, zones) {
+    async saveActivityZones(labelId, zones, read = null) {
       const now = new Date().toISOString();
-      const { error } = await client.from('activities').update({ hr_zone_s: zones ?? null, zones_at: now, updated_at: now }).eq('label_id', labelId);
+      const patch = { hr_zone_s: zones ?? null, zones_at: now, updated_at: now };
+      let { error } = await client.from('activities').update({ ...patch, zone_read: read ?? null }).eq('label_id', labelId);
+      // A database with the time-in-zone columns but not yet the reading's: keep what it can hold.
+      if (error && MISSING_COLUMN.includes(error.code)) ({ error } = await client.from('activities').update(patch).eq('label_id', labelId));
       if (error && MISSING_COLUMN.includes(error.code)) return;
       done({ data: null, error }, 'save time in zone');
     },

@@ -58,6 +58,9 @@ export function paceZone(speedMps, thresholdSpeedMps) {
 // The thresholds in force on a day: the latest Coros sent on or before it, or failing that
 // the first it sent afterwards. Coros gives threshold pace in seconds per kilometre.
 //   -> { hr, speedMps, day } or null when either threshold has never been sent
+// How far back a run's zones look for Coros's thresholds. The workout page and the sync's
+// stored reading both use it, so the two read a run against the same thresholds.
+export const THRESHOLD_LOOKBACK_DAYS = 120;
 const thresholdRow = (dailyRows, day, column) => {
   const known = dailyRows.filter(row => has(Number(row[column]))).sort((a, b) => (a.day < b.day ? -1 : 1));
   const before = known.filter(row => row.day <= day);
@@ -125,6 +128,9 @@ export function zoneSummary(zoneSeconds) {
 //   -> { zones: [{ n, name, paceS, hrS }]   seconds in each zone by pace and by heart rate
 //        sameShare, paceHigherShare, hrHigherShare    shares of the time
 //        verdict: 'agree' | 'pace_higher' | 'hr_higher' | 'mixed'
+//        paceZone, hrZone     the zone holding the most time by each
+//        paceAt, hrAt         where the run sat on the zone scale by each, averaged over its
+//                             laps by time (see zonePosition)
 //        thresholds: { hr, speedMps, day }, hrStarts: [bpm ×5], paceStarts: [m/s ×5] }
 //      or null without thresholds, or when too few laps carry both figures
 export function zoneRead(laps, thresholds) {
@@ -136,13 +142,17 @@ export function zoneRead(laps, thresholds) {
 
   const zones = ZONES.map(zone => ({ ...zone, paceS: 0, hrS: 0 }));
   const seconds = { same: 0, paceHigher: 0, hrHigher: 0 };
+  const at = { pace: 0, hr: 0 };
   for (const lap of usable) {
     const byPace = paceZone(lap.effortSpeedMps, thresholds.speedMps);
     const byHr = hrZone(lap.avgHr, thresholds.hr);
     zones[byPace - 1].paceS += lap.timeS;
     zones[byHr - 1].hrS += lap.timeS;
     seconds[byPace === byHr ? 'same' : (byPace > byHr ? 'paceHigher' : 'hrHigher')] += lap.timeS;
+    at.pace += zonePosition(byPace, (lap.effortSpeedMps / thresholds.speedMps) * 100, PACE_PCT) * lap.timeS;
+    at.hr += zonePosition(byHr, (lap.avgHr / thresholds.hr) * 100, HR_PCT) * lap.timeS;
   }
+  const busiest = key => 1 + zones.reduce((best, zone, index) => (zone[key] > zones[best][key] ? index : best), 0);
   const share = value => round(value / covered, 3);
   const shares = { sameShare: share(seconds.same), paceHigherShare: share(seconds.paceHigher), hrHigherShare: share(seconds.hrHigher) };
   let verdict = 'mixed';
@@ -152,10 +162,23 @@ export function zoneRead(laps, thresholds) {
   return {
     zones: zones.map(zone => ({ ...zone, paceS: Math.round(zone.paceS), hrS: Math.round(zone.hrS) })),
     ...shares, verdict, thresholds,
+    paceZone: busiest('paceS'), hrZone: busiest('hrS'),
+    paceAt: round(at.pace / covered, 2), hrAt: round(at.hr / covered, 2),
     hrStarts: hrZoneStarts(thresholds.hr),
     paceStarts: paceZoneStarts(thresholds.speedMps),
   };
 }
+
+// What the sync keeps of a run's lap-by-lap reading, for the run-by-run chart on Insights:
+// the verdict and the figures that chart draws, nothing that can be worked out again later.
+export function zoneReadSummary(read) {
+  if (!read) return null;
+  const { verdict, sameShare, paceHigherShare, hrHigherShare, paceZone: byPace, hrZone: byHr, paceAt, hrAt } = read;
+  return { verdict, sameShare, paceHigherShare, hrHigherShare, paceZone: byPace, hrZone: byHr, paceAt, hrAt };
+}
+const VERDICTS = ['agree', 'pace_higher', 'hr_higher', 'mixed'];
+const isStoredRead = value => Boolean(value) && typeof value === 'object' && VERDICTS.includes(value.verdict)
+  && [value.paceAt, value.hrAt, value.paceZone, value.hrZone].every(has);
 
 // ── Across runs ─────────────────────────────────────────────────────────────
 
@@ -170,32 +193,44 @@ export function zonePosition(zone, pct, bands) {
   return round(zone + Math.max(0.05, Math.min(0.95, through)), 2);
 }
 
-// One point per run: its effort pace and its average heart rate, each as a percentage of
-// that day's threshold. A run whose two zones match sits on the diagonal of the zone grid.
+// One point per run, saying whether its pace zones and heart-rate zones agreed. Where the sync
+// has read the run lap by lap (zone_read, see zoneReadSummary) the point is that reading, the
+// same one the run's own page shows. A run not read yet is placed by its whole-run effort pace
+// and average heart rate instead, and says so (byLaps: false).
 // Road and trail are kept apart: rough footing costs heart rate that effort pace cannot see.
-//   rows: activities with effort_speed_mps set (see buildInsights)
-//   -> { points: [{ id, day, kind: 'road' | 'trail', pacePct, hrPct, paceZone, hrZone,
-//                   paceAt, hrAt (see zonePosition), effortSpeedMps, avgHr }],
+//   rows: activities with zone_read, or with effort_speed_mps set (see buildInsights)
+//   -> { points: [{ id, day, kind: 'road' | 'trail', byLaps, verdict, paceZone, hrZone,
+//                   paceAt, hrAt (see zonePosition), sameShare, paceHigherShare, hrHigherShare
+//                   (null unless byLaps), effortSpeedMps, avgHr }],
 //        recent: { road, trail }   the last few runs of each kind:
-//                                  { count, same, paceHigher, hrHigher, verdict } | null
+//                                  { count, same, paceHigher, hrHigher, mixed, verdict } | null
 //        bands: { pace: [%×5], hr: [%×5] } }
 export function zoneFit(rows, dailyRows, { today, from }) {
   const points = [];
   for (const row of rows) {
     const road = sportGroup(row.sport_type) === 'run';
     if (!road && row.sport_type !== TRAIL_RUN) continue;
-    if (!(row.local_date >= from && row.local_date <= today) || !has(row.effort_speed_mps) || !has(row.avg_hr)) continue;
+    if (!(row.local_date >= from && row.local_date <= today)) continue;
+    const common = {
+      id: row.label_id, day: row.local_date, kind: road ? 'road' : 'trail',
+      effortSpeedMps: has(row.effort_speed_mps) ? row.effort_speed_mps : null, avgHr: has(row.avg_hr) ? row.avg_hr : null,
+    };
+    if (isStoredRead(row.zone_read)) {
+      points.push({ ...common, byLaps: true, ...zoneReadSummary(row.zone_read) });
+      continue;
+    }
+    if (!has(row.effort_speed_mps) || !has(row.avg_hr)) continue;
     const thresholds = thresholdsOn(dailyRows, row.local_date);
     if (!thresholds) continue;
-    const pacePct = round((row.effort_speed_mps / thresholds.speedMps) * 100);
-    const hrPct = round((row.avg_hr / thresholds.hr) * 100);
     const byPace = paceZone(row.effort_speed_mps, thresholds.speedMps);
     const byHr = hrZone(row.avg_hr, thresholds.hr);
     points.push({
-      id: row.label_id, day: row.local_date, kind: road ? 'road' : 'trail',
-      pacePct, hrPct, paceZone: byPace, hrZone: byHr,
-      paceAt: zonePosition(byPace, pacePct, PACE_PCT), hrAt: zonePosition(byHr, hrPct, HR_PCT),
-      effortSpeedMps: row.effort_speed_mps, avgHr: row.avg_hr,
+      ...common, byLaps: false,
+      verdict: byPace === byHr ? 'agree' : (byPace > byHr ? 'pace_higher' : 'hr_higher'),
+      sameShare: null, paceHigherShare: null, hrHigherShare: null,
+      paceZone: byPace, hrZone: byHr,
+      paceAt: zonePosition(byPace, (row.effort_speed_mps / thresholds.speedMps) * 100, PACE_PCT),
+      hrAt: zonePosition(byHr, (row.avg_hr / thresholds.hr) * 100, HR_PCT),
     });
   }
   points.sort((a, b) => (a.day === b.day ? (a.id < b.id ? -1 : 1) : (a.day < b.day ? -1 : 1)));
@@ -203,9 +238,8 @@ export function zoneFit(rows, dailyRows, { today, from }) {
     const last = points.filter(point => point.kind === kind).slice(-ZONE_RECENT_RUNS);
     if (last.length === 0) return null;
     const count = last.length;
-    const same = last.filter(point => point.paceZone === point.hrZone).length;
-    const paceHigher = last.filter(point => point.paceZone > point.hrZone).length;
-    const hrHigher = count - same - paceHigher;
+    const tally = verdict => last.filter(point => point.verdict === verdict).length;
+    const [same, paceHigher, hrHigher, mixed] = VERDICTS.map(tally);
     let verdict = null;   // too few runs to say
     if (count >= ZONE_MIN_RUNS) {
       if (same / count >= ZONE_AGREE_SHARE) verdict = 'agree';
@@ -213,7 +247,7 @@ export function zoneFit(rows, dailyRows, { today, from }) {
       else if (hrHigher / count >= ZONE_LEAN_SHARE) verdict = 'hr_higher';
       else verdict = 'mixed';
     }
-    return { count, same, paceHigher, hrHigher, verdict };
+    return { count, same, paceHigher, hrHigher, mixed, verdict };
   };
   return {
     points,

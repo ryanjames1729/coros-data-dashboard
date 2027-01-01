@@ -49,7 +49,7 @@ import { createCorosClient } from './src/coros/client.js';
 import { runConnectionCheck, summarize, CHECK_SETTING } from './src/coros/check.js';
 import { createSync, loadState } from './src/sync.js';
 import { buildActivity, createActivityReader, pickSimilar, runFigures, SIMILAR_DAYS } from './src/activity.js';
-import { thresholdsOn, TRAIL_RUN } from './src/zones.js';
+import { thresholdsOn, TRAIL_RUN, THRESHOLD_LOOKBACK_DAYS } from './src/zones.js';
 import { statusFor, replay } from './src/status.js';
 import { createAlerts } from './src/alerts.js';
 import { buildInsights, ratioSeries, zoneWeeks, clampCadence, CADENCE_MIN, CADENCE_MAX } from './src/insights.js';
@@ -60,7 +60,6 @@ import { checkPlan, judgePlans, planRules, MAX_PLANS_PER_DAY } from './src/plans
 // The sports a run's effort pace is read for on Insights: road, treadmill and track, and
 // trail runs.
 const RUN_SPORT_TYPES = [...SPORT_GROUPS.find(group => group.key === 'run').codes, TRAIL_RUN];
-const THRESHOLD_LOOKBACK_DAYS = 120;   // how far back a workout page looks for Coros's thresholds
 import {
   buildHome, buildCalendar, buildRecovery, resolveToday, clampTarget, addDays, DEFAULT_WEEKLY_TARGET,
   RECOVERY_DAYS, BASELINE_DAYS,

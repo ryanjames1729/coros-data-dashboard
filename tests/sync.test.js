@@ -707,6 +707,37 @@ test('a run\'s time in zone follows its laps, against the threshold heart rate C
   assert.equal(run.hr_zone_s.slice(0, below).reduce((sum, seconds) => sum + seconds, 0), 0, 'nothing under the first lap\'s zone');
 });
 
+test('a run also gets its lap-by-lap zone reading; other sports do not', async () => {
+  const context = setup();
+  await untilSettled(context);
+  const rows = [...context.db.activities.values()];
+  const runs = rows.filter(row => row.sport_type === 100);
+  assert.ok(runs.length > 0);
+  for (const row of runs) {
+    assert.ok(row.zone_read, `run ${row.label_id} has a reading`);
+    assert.deepEqual(Object.keys(row.zone_read), ['verdict', 'sameShare', 'paceHigherShare', 'hrHigherShare', 'paceZone', 'hrZone', 'paceAt', 'hrAt']);
+    assert.ok(['agree', 'pace_higher', 'hr_higher', 'mixed'].includes(row.zone_read.verdict));
+    const shares = row.zone_read.sameShare + row.zone_read.paceHigherShare + row.zone_read.hrHigherShare;
+    assert.ok(Math.abs(shares - 1) < 0.01, `the shares of ${row.label_id} add up`);
+  }
+  const others = rows.filter(row => row.sport_type !== 100);
+  assert.ok(others.length > 0 && others.every(row => row.zone_read === null), 'a hike, a ride, a climb or a gym session has none');
+});
+
+test('a run worked out before the reading was kept is read again from its stored laps, at no cost', async () => {
+  const context = setup();
+  await untilSettled(context);
+  const run = [...context.db.activities.values()].find(row => row.sport_type === 100 && row.zone_read);
+  const kept = { ...run.zone_read };
+  // As the schema file leaves such a run: time in zone kept, the reading empty, marked to be worked out.
+  Object.assign(run, { zone_read: null, zones_at: null });
+  const before = context.client.calls.length;
+  const state = await context.sync();
+  assert.equal(state.lastRun.zones, 1);
+  assert.equal(lapCalls(context, before).length, 0, 'the laps were already stored');
+  assert.deepEqual(context.db.activities.get(run.label_id).zone_read, kept);
+});
+
 test('time in zone works back through the whole stored year, and nothing is asked twice', async () => {
   const context = setup();
   await untilSettled(context);

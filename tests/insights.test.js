@@ -335,6 +335,10 @@ test('the insights address adds effort pace, zones and recovery from what the sy
   const db = createMemoryDb();
   const client = standInClient(createFakeAccount({ today }), db);
   for (let turn = 0; turn < 30; turn += 1) await runSync({ client, db, now: () => Date.parse(`${today}T12:00:00Z`) });
+  // Carry on until the sync has read every workout's zones, a few per run.
+  for (let turn = 0; turn < 200 && (await db.activitiesNeedingZones(1)).length > 0; turn += 1) {
+    await runSync({ client, db, now: () => Date.parse(`${today}T12:00:00Z`) });
+  }
   const app = createApp({ env: ENV, db, now: () => Date.parse(`${today}T15:00:00Z`) });
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -348,12 +352,24 @@ test('the insights address adds effort pace, zones and recovery from what the sy
   const run = page.efficiency.find(sport => sport.key === 'run');
   assert.ok(run.points.length > 0 && run.points.every(point => point.effort), 'every made-up run has an effort pace');
   assert.ok(page.zoneFit.points.length > 0);
-  assert.ok(page.zoneFit.points.every(point => point.kind === 'road' && point.paceZone >= 1 && point.hrZone >= 1 && point.pacePct > 0));
+  assert.ok(page.zoneFit.points.every(point => point.kind === 'road' && point.paceZone >= 1 && point.hrZone >= 1));
+  // Every run has been read lap by lap, and says what its own workout page says.
+  assert.ok(page.zoneFit.points.every(point => point.byLaps === true), 'no run is left on whole-run averages');
+  for (const point of page.zoneFit.points) {
+    const workout = await (await fetch(`${base}/api/activities/${point.id}`, { headers: { cookie } })).json();
+    const { zones } = workout.analysis;
+    assert.ok(zones, `the workout page of ${point.id} reads its zones`);
+    for (const key of ['verdict', 'sameShare', 'paceHigherShare', 'hrHigherShare', 'paceZone', 'hrZone', 'paceAt', 'hrAt']) {
+      assert.equal(point[key], zones[key], `${key} of ${point.id} is the same on Insights and on its workout page`);
+    }
+  }
+  const tallied = page.zoneFit.recent.road;
+  assert.equal(tallied.same + tallied.paceHigher + tallied.hrHigher + tallied.mixed, tallied.count);
   assert.equal(page.zoneFit.recent.road.count, Math.min(10, page.zoneFit.points.length));
   const recovered = page.recovery.find(sport => sport.key === 'run');
   assert.ok(recovered.points.length > 0, 'the sync fetched recovery readings without a workout being opened');
   assert.ok(recovered.points.every(point => point.value > 0 && point.startHr > 0));
-  assert.ok(page.zoneFit.points.every(point => Math.floor(point.paceAt) === point.paceZone && Math.floor(point.hrAt) === point.hrZone));
+  assert.ok(page.zoneFit.points.every(point => point.paceAt >= 1 && point.paceAt < 7 && point.hrAt >= 1 && point.hrAt < 7));
   assert.ok(page.cadence.points.length > 0 && page.cadence.points.every(point => point.value >= 160 && point.value <= 180 && !point.trail));
   assert.equal(page.cadence.target, null, 'no target until one is set');
 

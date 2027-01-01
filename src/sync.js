@@ -21,7 +21,8 @@ import {
   parseSleepOverview, parseSleepHrv, parseEvoLabHistory, parseRecoveryHistory, parseLapData,
 } from './coros/parsers.js';
 import { readLaps } from './activity.js';
-import { hrZoneSeconds, thresholdHrOn } from './zones.js';
+import { hrZoneSeconds, thresholdHrOn, thresholdsOn, zoneRead, zoneReadSummary, TRAIL_RUN, THRESHOLD_LOOKBACK_DAYS } from './zones.js';
+import { sportGroup } from '../config/sports.js';
 import { MAX_LAPS_TRIES } from './db.js';
 
 export const STATE_SETTING = 'sync_state';
@@ -320,10 +321,13 @@ export async function runSync({
       // so it is worked out from a workout's laps and the threshold heart rate Coros had on
       // that day. Laps already stored (a workout page that has been opened) cost no call.
       // After three failed tries the whole workout is counted in the zone of its average
-      // heart rate, so one unreadable workout cannot hold up the rest.
+      // heart rate, so one unreadable workout cannot hold up the rest. A run also gets its
+      // lap-by-lap reading of pace zone against heart-rate zone, the one its own page shows,
+      // kept so Insights can draw every run without reading a year of laps.
       progress('Working out time in zone');
       const unzoned = await db.activitiesNeedingZones(ZONES_PER_RUN);
-      const thresholdDays = unzoned.length ? (await db.listDaily()).filter(row => Number(row.threshold_hr) > 0) : [];
+      const dailyRows = unzoned.length ? await db.listDaily() : [];
+      const thresholdDays = dailyRows.filter(row => Number(row.threshold_hr) > 0);
       for (const row of thresholdDays.length ? unzoned : []) {
         let lapData = await db.getLaps(row.label_id);
         if (lapData === null) {
@@ -337,8 +341,13 @@ export async function runSync({
           }
         }
         const laps = lapData ? readLaps(lapData, row.distance_m).laps : [];
+        const isRun = sportGroup(row.sport_type) === 'run' || row.sport_type === TRAIL_RUN;
+        // The same thresholds the workout page reads this run against (see /api/activities/:id).
+        const lookFrom = addDays(row.local_date, -THRESHOLD_LOOKBACK_DAYS);
+        const thresholds = isRun ? thresholdsOn(dailyRows.filter(day => day.day >= lookFrom), row.local_date) : null;
         await db.saveActivityZones(row.label_id,
-          hrZoneSeconds({ laps, durationS: row.duration_s, avgHr: row.avg_hr }, thresholdHrOn(thresholdDays, row.local_date)));
+          hrZoneSeconds({ laps, durationS: row.duration_s, avgHr: row.avg_hr }, thresholdHrOn(thresholdDays, row.local_date)),
+          isRun ? zoneReadSummary(zoneRead(laps, thresholds)) : null);
         run.zones += 1;
       }
 

@@ -755,12 +755,6 @@ One reviewer on opus with fresh context, given SCOPE.md and the diff of M12 to M
 
 **Left for Ryan to decide:**
 
-- **Acceptance check 12 can fail on a borderline run.** Insights places each run by its
-  whole-run averages; the workout page reads lap by lap. A run whose laps straddle a zone
-  edge can read "agree" on one and a zone apart on the other. Each run is also drawn at its
-  place inside its zone, so two lines in the same zone can sit visibly apart. Bringing
-  Insights onto the lap-by-lap reading is possible now that M13 stores every workout's
-  laps, but it is new work.
 - **Runs and rides can be planned by time as well as distance.** The scope says distance,
   or time for sports without distance.
 - **Headline figures on the Cadence and Time in zone cards** (the latest trend value, the
@@ -768,3 +762,40 @@ One reviewer on opus with fresh context, given SCOPE.md and the diff of M12 to M
 - The cadence chart leaves out runs under 20 minutes, so check 13 needs runs longer than
   that.
 
+## Check 12 fix: Insights reads runs the way their workout pages do (2027-01-01)
+
+Ryan chose this as the one update to build before the next push to `main`. The third review
+found that acceptance check 12 could fail on a borderline run: Insights placed each run by
+its whole-run averages, while the workout page reads lap by lap.
+
+**As built:**
+
+- **One reading, stored once.** When the sync works out a run's time in zone (M13) it now
+  also keeps the run's lap-by-lap reading of pace zone against heart-rate zone: the verdict,
+  the share of the run in each state, the busiest zone by each, and where the run sat on
+  the zone scale on average. It is the same function the workout page calls, with the same
+  thresholds (both look back 120 days from the run), in one more column, `zone_read`. No
+  extra requests to Coros.
+- **Insights draws from that reading.** Each run's verdict, the count of the last 10 runs
+  and the two lines all come from it. "Only partly agreed" is now counted on its own. A run
+  not yet read falls back to its whole-run averages and is marked as such in its readout
+  and with a dash in the table.
+- **Runs already worked out are read again.** Running `supabase/schema.sql` adds the column
+  and marks those runs to be done again. Their laps are already stored, so this is 5 runs
+  per hourly sync with no requests to Coros.
+- **Older databases keep working.** The activity list is asked for with both zone columns,
+  then without `zone_read`, then without either; saving a reading falls back the same way.
+- **Tested in code.** A test syncs the made-up account and compares every run on Insights
+  with its own workout page: verdict, shares, zones and place on the scale all match.
+
+**Not changed:**
+
+- The chart is still two lines. A run that disagreed one way for half and the other way for
+  half can have its two marks close together while its reading says "partly agreed"; the
+  readout and the table carry the reading.
+- A reading is kept as worked out on the day. If Coros later sends a different threshold
+  for a day already read, the stored reading is not redone; the workout page would show the
+  new one. This has the same limit as time in zone.
+
+**Files:** `src/zones.js`, `src/sync.js`, `src/db.js`, `supabase/schema.sql`, `server.js`,
+`public/views/insights.js`, tests, `README.md`.

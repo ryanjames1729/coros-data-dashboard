@@ -98,6 +98,19 @@ alter table activities add column if not exists hr_zone_s jsonb;
 alter table activities add column if not exists zones_at timestamptz;
 alter table activities add column if not exists laps_tries integer not null default 0;
 
+-- A run's lap-by-lap zone reading, worked out in the same step: whether its pace zones and
+-- heart-rate zones agreed, and where it sat on the zone scale by each. Insights draws from
+-- it, so the chart there and the run's own page always say the same thing. Null for other
+-- sports and for runs whose laps cannot be read that way.
+alter table activities add column if not exists zone_read jsonb;
+
+-- Runs whose time in zone was worked out before that column existed are put back in the
+-- sync's queue, so their reading is filled in. Their laps are already stored, so this costs
+-- no request to Coros. Safe to run again: it only touches runs without a reading.
+update activities set zones_at = null
+  where zones_at is not null and zone_read is null and hr_zone_s is not null and laps_tries < 3
+    and sport_type in (100, 101, 102, 103);
+
 -- One row per day: health, sleep, overnight HRV, training load and recovery.
 create table if not exists daily_metrics (
   day               date primary key,       -- in the account's time zone; sleep by wake-up day

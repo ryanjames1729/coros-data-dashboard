@@ -236,11 +236,40 @@ const ZONE_LEAN = {
   mixed: 'They do not lean one way, which points at the days themselves (heat, tiredness, stops) more than at the thresholds.',
 };
 
+// One run's reading, in the words its own workout page uses.
+const ZONE_READS = {
+  agree: ['pace and heart-rate zones agreed', 'Agree'],
+  pace_higher: ['pace read a zone above heart rate', 'Pace higher'],
+  hr_higher: ['heart rate read a zone above pace', 'HR higher'],
+  mixed: ['pace and heart-rate zones only partly agreed', 'Mixed'],
+};
+const sharePct = value => `${Math.round(value * 100)}%`;
+
+// The second line of a run's readout: how much of the run the reading rests on, and where it sat.
+function zoneReadDetail(point) {
+  if (!point.byLaps) return `by whole-run averages for now: pace zone ${point.paceZone}, heart-rate zone ${point.hrZone}`;
+  const rests = {
+    agree: `same zone for ${sharePct(point.sameShare)} of the run`,
+    pace_higher: `pace higher for ${sharePct(point.paceHigherShare)} of the run`,
+    hr_higher: `heart rate higher for ${sharePct(point.hrHigherShare)} of the run`,
+    mixed: `same zone for ${sharePct(point.sameShare)} of the run`,
+  }[point.verdict];
+  const where = point.paceZone === point.hrZone
+    ? `mostly zone ${point.paceZone} by both`
+    : `mostly pace zone ${point.paceZone}, heart-rate zone ${point.hrZone}`;
+  return `${rests} · ${where}`;
+}
+
 function latelyText(name, recent) {
   if (!recent) return null;
   if (recent.verdict === null) return `Only ${plural(recent.count, `${name} run`)} with both figures so far: too few to say which way they lean.`;
-  return `Of your last ${recent.count} ${name} runs, ${recent.same} landed in the same zone by pace and by heart rate, `
-    + `${recent.paceHigher} read higher by pace and ${recent.hrHigher} higher by heart rate.`;
+  const parts = [
+    `${recent.same} agreed by pace and by heart rate`,
+    `${recent.paceHigher} read higher by pace`,
+    `${recent.hrHigher} higher by heart rate`,
+    recent.mixed > 0 && `${recent.mixed} only partly agreed`,
+  ].filter(Boolean);
+  return `Of your last ${recent.count} ${name} runs, ${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}.`;
 }
 
 // Month names along the bottom of a chart that runs day by day: the first of each month, and
@@ -280,21 +309,26 @@ function zoneFitBody(data, kind, weeksShown) {
 
   const readout = index => {
     const point = shown[index ?? shown.length - 1];
-    const gap = point.paceZone === point.hrZone ? 'the same zone by both' : `pace zone ${point.paceZone}, heart-rate zone ${point.hrZone}`;
+    const figures = [
+      point.effortSpeedMps !== null && `effort ${formatPace(point.effortSpeedMps)}`,
+      point.avgHr !== null && `${point.avgHr} bpm`,
+    ].filter(Boolean).join(' at ');
     return [
-      el('strong', {}, `${formatDay(point.day)}: ${point.paceZone === point.hrZone ? `zone ${point.paceZone}, ` : ''}${gap}`),
+      el('strong', {}, `${formatDay(point.day)}: ${ZONE_READS[point.verdict][0]}`),
       el('br'),
-      `effort ${formatPace(point.effortSpeedMps)} at ${point.avgHr} bpm · `,
+      zoneReadDetail(point),
+      el('br'),
+      figures && `${figures} · `,
       el('a', { href: `#/activity/${point.id}` }, 'Open workout ›'),
     ];
   };
 
   const chart = zoneLines({
     points: shown.map(point => ({ x: dayNumber(point.day) - first, first: point.paceAt, second: point.hrAt })),
-    span: days, ticks: monthTicks(from, days), group: chartGroup(), readout, readoutLines: 3,
+    span: days, ticks: monthTicks(from, days), group: chartGroup(), readout, readoutLines: 4,
     colourVar: `--sport-${sport}`,
-    summary: `The pace zone and the heart-rate zone of ${plural(shown.length, one.toLowerCase())}, as two lines over time. `
-      + 'Where the lines sit apart, the two disagreed. The table below has every run.',
+    summary: `Where ${plural(shown.length, one.toLowerCase())} sat on the zone scale by pace and by heart rate, as two lines over time. `
+      + 'Where the lines sit apart, the two sat in different zones. The table below has every run and how it read.',
   });
 
   const table = el('details', {},
@@ -302,14 +336,17 @@ function zoneFitBody(data, kind, weeksShown) {
     el('div', { className: 'table-scroll' },
       el('table', { className: 'laps' },
         el('thead', {}, el('tr', {},
-          el('th', { scope: 'col' }, 'Day'), el('th', { scope: 'col' }, 'Pace zone'), el('th', { scope: 'col' }, 'HR zone'),
+          el('th', { scope: 'col' }, 'Day'), el('th', { scope: 'col' }, 'Read'), el('th', { scope: 'col' }, 'Same zone'),
+          el('th', { scope: 'col' }, 'Pace zone'), el('th', { scope: 'col' }, 'HR zone'),
           el('th', { scope: 'col' }, 'Effort pace'), el('th', { scope: 'col' }, 'HR'))),
         el('tbody', {}, [...shown].reverse().map(point => el('tr', {},
           el('th', { scope: 'row' }, el('a', { href: `#/activity/${point.id}` }, shortDay(point.day))),
+          el('td', {}, ZONE_READS[point.verdict][1]),
+          el('td', {}, point.byLaps ? sharePct(point.sameShare) : '–'),
           el('td', {}, `Z${point.paceZone}`),
           el('td', {}, `Z${point.hrZone}`),
-          el('td', {}, formatPace(point.effortSpeedMps).replace(/ \D+$/, '')),
-          el('td', {}, String(point.avgHr))))))));
+          el('td', {}, point.effortSpeedMps === null ? '–' : formatPace(point.effortSpeedMps).replace(/ \D+$/, '')),
+          el('td', {}, point.avgHr === null ? '–' : String(point.avgHr))))))));
 
   return [
     ...lead,
@@ -317,8 +354,11 @@ function zoneFitBody(data, kind, weeksShown) {
       keyItem('key-sport-line', 'Pace zone, by effort pace', `sport-${sport}`),
       keyItem('key-ink', 'Heart-rate zone')),
     chart,
-    el('p', { className: 'muted small' }, 'Where the two lines sit apart, pace and heart rate disagreed. Touch the chart to read a run.'),
+    el('p', { className: 'muted small' },
+      'Each mark is where the run sat on average. Where the two lines sit apart, pace and heart rate sat in different zones. Touch the chart to read a run.'),
     table,
+    shown.some(point => !point.byLaps) && el('p', { className: 'muted small' },
+      'A dash under "Same zone" is a run whose laps have not been read yet. It is placed by its whole-run averages until a sync reaches it.'),
   ];
 }
 
@@ -337,8 +377,8 @@ function zoneFitCard(data, weeksShown) {
     kinds.length > 1 && segments(kinds.map(kind => [kind, RUN_KINDS[kind].name]), view.zoneKind, kind => { view.zoneKind = kind; draw(); }, 'Kind of run'),
     body,
     el('p', { className: 'muted small' },
-      'Each run is placed by its effort pace and its average heart rate for the whole run, against the thresholds Coros held that day. '
-      + 'A workout page shows the same thing lap by lap.'));
+      'Each run is read lap by lap against the thresholds Coros held that day, which is the reading its own workout page gives. '
+      + 'A run agrees when pace and heart rate share a zone for most of it.'));
 }
 
 // ── Cadence ─────────────────────────────────────────────────────────────────

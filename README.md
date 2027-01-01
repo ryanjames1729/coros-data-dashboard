@@ -323,14 +323,23 @@ that follows your finger, and a **Show as a table** link with the same numbers.
   share one line. Heat, wind, footing and effort still move single workouts, so the line is
   the thing to read. Hikes are left out.
 - **Pace against heart rate** answers "do my Coros zones fit me?". Coros draws six zones
-  from your threshold pace and six from your threshold heart rate. The chart has two lines
-  on one scale of six zones: each run's pace zone (by effort pace) and its heart-rate zone
-  (by average heart rate), against the thresholds Coros held that day. Where the lines sit
-  together, the two agreed; where they sit apart, they did not. Switch between road runs and
-  trail runs above the chart: they are kept apart because rough ground costs heartbeats that
-  effort pace does not count. The text counts your last 10 runs of that kind and says which
-  way they lean: mostly the same zone (6 in 10 or more) means the thresholds fit; half or
-  more leaning one way is the pattern of a threshold in Coros being out of date.
+  from your threshold pace and six from your threshold heart rate. Each run is read lap by
+  lap against the thresholds Coros held that day, the same reading its own workout page
+  gives, so the two screens say the same thing about a run: it agrees when pace and heart
+  rate share a zone for 6 tenths of it or more, leans one way when one reads higher for half
+  or more, and otherwise only partly agrees. The chart has two lines on one scale of six
+  zones, marking where each run sat on average by effort pace and by heart rate; touching a
+  run gives its reading and a link to its page. Switch between road runs and trail runs
+  above the chart: they are kept apart because rough ground costs heartbeats that effort
+  pace does not count. The text counts your last 10 runs of that kind and says which way
+  they lean: mostly agreeing (6 in 10 or more) means the thresholds fit; half or more
+  leaning one way is the pattern of a threshold in Coros being out of date. The sync keeps
+  each run's reading when it works out its time in zone, which needs one more column: run
+  [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL editor once more after
+  updating. That also marks the runs already worked out to be read again, from laps already
+  stored, so it costs no extra requests to Coros and fills in over the next hourly syncs.
+  Until a run has been read it is placed by its whole-run averages, and the table shows a
+  dash for it.
 - **Cadence** is your average steps a minute on each run of 20 minutes or more, with the
   middle of each six weeks drawn through the road runs and compared with twelve weeks
   earlier. Trail runs are marked apart and left out of the line, because rough ground lowers

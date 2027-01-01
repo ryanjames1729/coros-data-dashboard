@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ZONES, HR_BANDS, PACE_BANDS, TRAIL_RUN, ZONE_MIN_RUNS,
-  hrZoneStarts, hrZone, paceZoneStarts, paceZone, thresholdsOn, zoneRead, zoneFit, zonePosition,
+  hrZoneStarts, hrZone, paceZoneStarts, paceZone, thresholdsOn, zoneRead, zoneReadSummary, zoneFit, zonePosition,
   thresholdHrOn, hrZoneSeconds, zoneSummary, hardSharePct, HARD_ZONE,
 } from '../src/zones.js';
 
@@ -107,13 +107,14 @@ test('each run is one point on the zone grid, road and trail apart', () => {
     run('2029-12-31', 0.8, 140),                              // before the period
     run('2030-07-01', 0.8, 140),                              // after it
   ], DAILY, PERIOD);
-  assert.deepEqual(fit.points.map(point => [point.day, point.kind, point.paceZone, point.hrZone, point.pacePct, point.hrPct]), [
-    ['2030-06-01', 'road', 2, 2, 80, 82.4],
-    ['2030-06-02', 'road', 3, 2, 90, 82.4],
-    ['2030-06-03', 'trail', 2, 4, 80, 97.1],
+  assert.deepEqual(fit.points.map(point => [point.day, point.kind, point.paceZone, point.hrZone, point.verdict, point.byLaps]), [
+    ['2030-06-01', 'road', 2, 2, 'agree', false],
+    ['2030-06-02', 'road', 3, 2, 'pace_higher', false],
+    ['2030-06-03', 'trail', 2, 4, 'hr_higher', false],
   ]);
+  assert.ok(fit.points.every(point => point.sameShare === null), 'whole-run averages carry no share of the run');
   assert.deepEqual(fit.bands, { pace: [73, 86, 93, 102, 113], hr: [80, 90, 95, 102, 106] });
-  assert.deepEqual(fit.recent.road, { count: 2, same: 1, paceHigher: 1, hrHigher: 0, verdict: null }, 'two runs are too few to lean');
+  assert.deepEqual(fit.recent.road, { count: 2, same: 1, paceHigher: 1, hrHigher: 0, mixed: 0, verdict: null }, 'two runs are too few to lean');
   assert.equal(fit.recent.trail.count, 1);
   assert.equal(ZONE_MIN_RUNS, 3);
   assert.deepEqual(zoneFit([run('2030-06-01', 0.8, 140)], [], PERIOD).points, [], 'no thresholds, no points');
@@ -139,13 +140,13 @@ test('the last ten runs of a kind say which way they lean', () => {
   // four old runs that agree, then ten of which seven read higher by pace
   const rows = days.map((day, index) => (index < 4 || index >= 11 ? run(day, 0.8, 140) : run(day, 0.9, 140)));
   const { recent } = zoneFit(rows, DAILY, PERIOD);
-  assert.deepEqual(recent.road, { count: 10, same: 3, paceHigher: 7, hrHigher: 0, verdict: 'pace_higher' });
+  assert.deepEqual(recent.road, { count: 10, same: 3, paceHigher: 7, hrHigher: 0, mixed: 0, verdict: 'pace_higher' });
   assert.equal(recent.trail, null);
 
   const agreeing = zoneFit(days.map(day => run(day, 0.8, 140)), DAILY, PERIOD).recent.road;
   assert.equal(agreeing.verdict, 'agree');
   const hot = zoneFit(days.slice(0, 4).map(day => run(day, 0.8, 160, { sport_type: TRAIL_RUN })), DAILY, PERIOD).recent.trail;
-  assert.deepEqual(hot, { count: 4, same: 0, paceHigher: 0, hrHigher: 4, verdict: 'hr_higher' });
+  assert.deepEqual(hot, { count: 4, same: 0, paceHigher: 0, hrHigher: 4, mixed: 0, verdict: 'hr_higher' });
   const split = zoneFit([run(days[0], 0.8, 140), run(days[1], 0.9, 140), run(days[2], 0.8, 160), run(days[3], 0.8, 140)], DAILY, PERIOD).recent.road;
   assert.equal(split.verdict, 'mixed');
 });
@@ -153,6 +154,66 @@ test('the last ten runs of a kind say which way they lean', () => {
 // ── Time in each heart-rate zone ────────────────────────────────────────────
 
 // With a threshold of 170 the zones start at 136, 154, 163, 174 and 181 beats a minute.
+test('a run read lap by lap says where it sat by pace and by heart rate', () => {
+  // 1,800 s at 80% of threshold pace and 140 bpm (zone 2 both ways), 600 s at 90% and 158 bpm (zone 3 both ways)
+  const read = zoneRead([lap(1800, 0.8, 140), lap(600, 0.9, 158)], THRESHOLDS);
+  assert.equal(read.paceZone, 2);
+  assert.equal(read.hrZone, 2);
+  // the place on the scale is each lap's place weighted by its time, so it sits between the two laps
+  const pace = [zonePosition(2, 80, [73, 86, 93, 102, 113]), zonePosition(3, 90, [73, 86, 93, 102, 113])];
+  assert.equal(read.paceAt, Math.round(((pace[0] * 1800 + pace[1] * 600) / 2400) * 100) / 100);
+  assert.ok(read.hrAt > 2 && read.hrAt < 4);
+
+  const summary = zoneReadSummary(read);
+  assert.deepEqual(Object.keys(summary), ['verdict', 'sameShare', 'paceHigherShare', 'hrHigherShare', 'paceZone', 'hrZone', 'paceAt', 'hrAt']);
+  assert.equal(summary.verdict, read.verdict);
+  assert.equal(JSON.stringify(summary).includes('thresholds'), false, 'thresholds are not stored a second time');
+  assert.equal(zoneReadSummary(null), null);
+});
+
+test('a run whose laps were read is placed by that reading, so Insights and its workout page say the same', () => {
+  // By whole-run averages this run agrees (zone 2 and zone 2). Lap by lap, pace read a zone
+  // above heart rate for most of it, which is what its workout page says.
+  const laps = [lap(1500, 0.9, 140), lap(900, 0.62, 141)];
+  const read = zoneRead(laps, THRESHOLDS);
+  assert.equal(read.verdict, 'pace_higher');
+  const averaged = zoneFit([run('2030-06-01', 0.8, 140)], DAILY, PERIOD).points[0];
+  assert.equal(averaged.verdict, 'agree');
+
+  const stored = run('2030-06-01', 0.8, 140, { zone_read: zoneReadSummary(read) });
+  const fit = zoneFit([stored], DAILY, PERIOD);
+  assert.equal(fit.points.length, 1);
+  const point = fit.points[0];
+  assert.equal(point.byLaps, true);
+  assert.equal(point.verdict, read.verdict);
+  assert.equal(point.sameShare, read.sameShare);
+  assert.equal(point.paceHigherShare, read.paceHigherShare);
+  assert.equal(point.paceAt, read.paceAt);
+  assert.equal(point.hrAt, read.hrAt);
+  assert.equal(fit.recent.road.paceHigher, 1);
+
+  // A stored reading needs no thresholds and no effort pace on the row: the sync already used them.
+  const bare = zoneFit([{ ...stored, effort_speed_mps: null, avg_hr: null }], [], PERIOD).points;
+  assert.equal(bare.length, 1);
+  assert.equal(bare[0].verdict, 'pace_higher');
+  assert.equal(bare[0].effortSpeedMps, null);
+
+  // Anything else in the column is ignored and the run falls back to its averages.
+  for (const junk of [{}, { verdict: 'fast' }, 'agree', 7, []]) {
+    const fallback = zoneFit([run('2030-06-01', 0.8, 140, { zone_read: junk })], DAILY, PERIOD).points[0];
+    assert.equal(fallback.byLaps, false);
+    assert.equal(fallback.verdict, 'agree');
+  }
+});
+
+test('runs that only partly agree are counted as such in the last ten', () => {
+  const mixed = zoneReadSummary(zoneRead([lap(500, 0.8, 140), lap(250, 0.9, 140), lap(250, 0.8, 160)], THRESHOLDS));
+  assert.equal(mixed.verdict, 'mixed');
+  const days = ['2030-06-01', '2030-06-02', '2030-06-03', '2030-06-04'];
+  const rows = days.map((day, index) => run(day, 0.8, 140, index < 3 ? { zone_read: mixed } : {}));
+  assert.deepEqual(zoneFit(rows, DAILY, PERIOD).recent.road, { count: 4, same: 1, paceHigher: 0, hrHigher: 0, mixed: 3, verdict: 'mixed' });
+});
+
 const zoneLap = (timeS, avgHr) => ({ timeS, avgHr });
 
 test('each lap\'s time goes to the zone of its average heart rate', () => {

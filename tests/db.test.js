@@ -337,29 +337,79 @@ test('the stand-in database keeps recovery readings and counts failed tries', as
 
 // ── Time in zone ────────────────────────────────────────────────────────────
 
-test('Supabase: the activity list asks for time in zone, and reads without it until the column exists', async () => {
-  const withColumn = recordingClient(() => ({ data: [{ label_id: '1', hr_zone_s: [60, 0, 0, 0, 0, 0] }], error: null }));
-  assert.deepEqual(await createSupabaseDb(withColumn).listActivities({ from: '2030-01-01' }), [{ label_id: '1', hr_zone_s: [60, 0, 0, 0, 0, 0] }]);
-  assert.ok(withColumn.calls.find(call => call[1] === 'select')[2].split(', ').includes('hr_zone_s'));
+test('Supabase: the activity list asks for the zone columns, and reads without the ones the database lacks', async () => {
+  const row = { label_id: '1', hr_zone_s: [60, 0, 0, 0, 0, 0], zone_read: { verdict: 'agree' } };
+  const withColumns = recordingClient(() => ({ data: [row], error: null }));
+  assert.deepEqual(await createSupabaseDb(withColumns).listActivities({ from: '2030-01-01' }), [row]);
+  const asked = withColumns.calls.find(call => call[1] === 'select')[2].split(', ');
+  for (const column of ['hr_zone_s', 'zone_read']) assert.ok(asked.includes(column), column);
 
+  const selectsOf = client => client.calls.filter(call => call[1] === 'select').map(call => call[2].split(', '));
   for (const code of ['42703', 'PGRST204']) {
-    // The first select names the new column and is refused; the second leaves it out.
-    const client = recordingClient((table, calls) => {
+    // A database with time in zone but not yet the lap-by-lap reading: one refusal, then the list without zone_read.
+    const older = recordingClient((table, calls) => {
+      const selects = calls.filter(call => call[1] === 'select');
+      return selects[selects.length - 1][2].includes('zone_read')
+        ? { data: null, error: { code, message: 'column activities.zone_read does not exist' } }
+        : { data: [{ label_id: '1', hr_zone_s: [60, 0, 0, 0, 0, 0] }], error: null };
+    });
+    const olderDb = createSupabaseDb(older);
+    assert.deepEqual(await olderDb.listActivities({ from: '2030-01-01' }), [{ label_id: '1', hr_zone_s: [60, 0, 0, 0, 0, 0] }]);
+    assert.equal(selectsOf(older).length, 2);
+    assert.ok(selectsOf(older)[1].includes('hr_zone_s') && !selectsOf(older)[1].includes('zone_read'));
+    await olderDb.listActivities({ from: '2030-01-01' });
+    assert.equal(selectsOf(older).length, 3, 'the missing column is not asked for again straight away');
+    assert.ok(!selectsOf(older)[2].includes('zone_read'));
+
+    // A database with neither: two refusals, then the list as it was before either column.
+    const oldest = recordingClient((table, calls) => {
       const selects = calls.filter(call => call[1] === 'select');
       return selects[selects.length - 1][2].includes('hr_zone_s')
         ? { data: null, error: { code, message: 'column activities.hr_zone_s does not exist' } }
         : { data: [{ label_id: '1' }], error: null };
     });
-    const db = createSupabaseDb(client);
-    assert.deepEqual(await db.listActivities({ from: '2030-01-01' }), [{ label_id: '1' }]);
-    const asked = client.calls.filter(call => call[1] === 'select').length;
-    assert.equal(asked, 2);
-    await db.listActivities({ from: '2030-01-01' });
-    assert.equal(client.calls.filter(call => call[1] === 'select').length, asked + 1, 'the missing column is not asked for again straight away');
+    const oldestDb = createSupabaseDb(oldest);
+    assert.deepEqual(await oldestDb.listActivities({ from: '2030-01-01' }), [{ label_id: '1' }]);
+    assert.equal(selectsOf(oldest).length, 3);
+    await oldestDb.listActivities({ from: '2030-01-01' });
+    assert.equal(selectsOf(oldest).length, 4, 'neither missing column is asked for again straight away');
+    assert.ok(!selectsOf(oldest)[3].includes('hr_zone_s') && !selectsOf(oldest)[3].includes('zone_read'));
   }
 
   const broken = createSupabaseDb(recordingClient(() => ({ data: null, error: { code: '500', message: 'down' } })));
   await assert.rejects(broken.listActivities(), /read activities: down/);
+});
+
+test('Supabase: a run\'s zone reading is saved with its time in zone, or left out where the column is missing', async () => {
+  const read = { verdict: 'pace_higher', sameShare: 0.3, paceHigherShare: 0.7, hrHigherShare: 0, paceZone: 3, hrZone: 2, paceAt: 3.4, hrAt: 2.6 };
+  const saving = recordingClient(() => ({ data: null, error: null }));
+  await createSupabaseDb(saving).saveActivityZones('9', [10, 20, 30, 0, 0, 0], read);
+  const updates = saving.calls.filter(call => call[1] === 'update');
+  assert.equal(updates.length, 1);
+  assert.deepEqual(updates[0][2].zone_read, read);
+  assert.deepEqual(updates[0][2].hr_zone_s, [10, 20, 30, 0, 0, 0]);
+
+  // Not a run, or laps that could not be read: the column is cleared, not left as it was.
+  const clearing = recordingClient(() => ({ data: null, error: null }));
+  await createSupabaseDb(clearing).saveActivityZones('9', [10, 20, 30, 0, 0, 0]);
+  assert.equal(clearing.calls.find(call => call[1] === 'update')[2].zone_read, null);
+
+  for (const code of ['42703', 'PGRST204']) {
+    // The update that names zone_read is refused; the time in zone is still saved without it.
+    const older = recordingClient((table, calls) => {
+      const last = calls.filter(call => call[1] === 'update').pop();
+      return last && 'zone_read' in last[2]
+        ? { data: null, error: { code, message: 'column activities.zone_read does not exist' } }
+        : { data: null, error: null };
+    });
+    await createSupabaseDb(older).saveActivityZones('9', [10, 20, 30, 0, 0, 0], read);
+    const tries = older.calls.filter(call => call[1] === 'update').map(call => call[2]);
+    assert.equal(tries.length, 2);
+    assert.equal('zone_read' in tries[1], false);
+    assert.deepEqual(tries[1].hr_zone_s, [10, 20, 30, 0, 0, 0]);
+  }
+  const broken = createSupabaseDb(recordingClient(() => ({ data: null, error: { code: '500', message: 'down' } })));
+  await assert.rejects(broken.saveActivityZones('9', [10, 20, 30, 0, 0, 0], read), /save time in zone: down/);
 });
 
 test('Supabase: a database without the zone columns has nothing to work out and keeps nothing', async () => {
@@ -401,6 +451,10 @@ test('the stand-in database keeps time in zone, newest first, and counts failed 
   // Syncing the same workout again keeps what was worked out.
   await db.upsertActivities([{ label_id: '2', sport_type: 100, local_date: '2030-01-06', start_ts: 6, duration_s: 3600, avg_hr: 150 }]);
   assert.deepEqual((await db.getActivity('2')).hr_zone_s, [0, 3600, 0, 0, 0, 0]);
+  // A run's lap-by-lap reading is kept beside it and comes back in the list.
+  assert.equal((await db.getActivity('2')).zone_read, null);
+  await db.saveActivityZones('2', [0, 3600, 0, 0, 0, 0], { verdict: 'agree', sameShare: 1 });
+  assert.deepEqual((await db.listActivities()).find(row => row.label_id === '2').zone_read, { verdict: 'agree', sameShare: 1 });
 });
 
 // ── Planned workouts ────────────────────────────────────────────────────────
